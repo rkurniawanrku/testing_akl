@@ -639,26 +639,43 @@
       }
 
       const normKey = rawKey.replace(/[\s\-\/]+/g, '');
-      const matchedBooking = (appState.bookings || []).find(b => {
+      const allBookings = appState.bookings || [];
+
+      // Find initial match by Nopol, Surat Jalan, or ID Booking
+      const initialMatch = allBookings.find(b => {
         const bNopol = String(b.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '');
         const bSj = String(b.nomorSuratJalan || '').toUpperCase().replace(/[\s\-\/]+/g, '');
         const bId = String(b.idbooking || '').toUpperCase().replace(/[\s\-\/]+/g, '');
         return (bNopol && bNopol === normKey) || (bSj && bSj === normKey) || (bId && bId === normKey);
       });
 
-      if (!matchedBooking) {
-        showToast('Nopol atau No. Surat Jalan tidak ditemukan di daftar Booking Order aktif. Periksa kembali atau hubungi kantor.', 'error');
+      if (!initialMatch) {
+        showToast('Nopol atau No. Surat Jalan tidak ditemukan di daftar Booking Order. Periksa kembali atau hubungi kantor.', 'error');
         return;
       }
 
+      // Resolve all bookings for the matched Nopol and pick the LATEST booking order
+      const targetNormNopol = String(initialMatch.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '');
+      const sameNopolBookings = targetNormNopol
+        ? allBookings.filter(b => String(b.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '') === targetNormNopol)
+        : [initialMatch];
+
+      sameNopolBookings.sort((a, b) => {
+        const dateCmp = String(b.tanggal || '').localeCompare(String(a.tanggal || ''));
+        if (dateCmp !== 0) return dateCmp;
+        return String(b.idbooking || '').localeCompare(String(a.idbooking || ''));
+      });
+
+      const latestBooking = sameNopolBookings[0] || initialMatch;
+
       driverSession = {
-        bookingId: matchedBooking.id,
-        idbooking: matchedBooking.idbooking,
-        nopol: matchedBooking.nopol,
-        nomorSuratJalan: matchedBooking.nomorSuratJalan || '-',
-        konsumen: matchedBooking.konsumen,
-        origin: matchedBooking.origin,
-        destinasi: matchedBooking.destinasi,
+        bookingId: latestBooking.id,
+        idbooking: latestBooking.idbooking,
+        nopol: latestBooking.nopol,
+        nomorSuratJalan: latestBooking.nomorSuratJalan || '-',
+        konsumen: latestBooking.konsumen,
+        origin: latestBooking.origin,
+        destinasi: latestBooking.destinasi,
         driverName,
         driverHp
       };
@@ -666,7 +683,22 @@
 
       applyActiveShellVisibility();
       renderDriverPortalView();
-      showToast(`Login Driver berhasil: ${matchedBooking.nopol} (${matchedBooking.idbooking})`, 'success');
+      showToast(`Login Driver berhasil — Booking Terakhir: ${latestBooking.idbooking} (${latestBooking.nopol})`, 'success');
+    }
+
+    function switchDriverActiveBooking(bookingId) {
+      if (!driverSession) return;
+      const target = (appState.bookings || []).find(b => b.id === bookingId);
+      if (!target) return;
+      driverSession.bookingId = target.id;
+      driverSession.idbooking = target.idbooking;
+      driverSession.nopol = target.nopol;
+      driverSession.nomorSuratJalan = target.nomorSuratJalan || '-';
+      driverSession.konsumen = target.konsumen;
+      driverSession.origin = target.origin;
+      driverSession.destinasi = target.destinasi;
+      renderDriverPortalView();
+      showToast(`Beralih ke order ${target.idbooking} (SJ: ${target.nomorSuratJalan || '-'}).`, 'info');
     }
 
     function logoutToGateway() {
@@ -1573,15 +1605,35 @@
       const shell = document.getElementById('driverPortalShell');
       if (!shell || !driverSession) return;
 
+      const targetNormNopol = String(driverSession.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '');
+      const nopolBookings = (appState.bookings || [])
+        .filter(b => String(b.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '') === targetNormNopol)
+        .sort((a, b) => {
+          const dateCmp = String(b.tanggal || '').localeCompare(String(a.tanggal || ''));
+          if (dateCmp !== 0) return dateCmp;
+          return String(b.idbooking || '').localeCompare(String(a.idbooking || ''));
+        });
+
+      // Ensure active session always stays synced with latest booking unless manually switched
+      if (nopolBookings.length > 0 && !nopolBookings.some(b => b.id === driverSession.bookingId)) {
+        const latest = nopolBookings[0];
+        driverSession.bookingId = latest.id;
+        driverSession.idbooking = latest.idbooking;
+        driverSession.nomorSuratJalan = latest.nomorSuratJalan || '-';
+        driverSession.konsumen = latest.konsumen;
+        driverSession.origin = latest.origin;
+        driverSession.destinasi = latest.destinasi;
+      }
+
       const myLogs = (appState.monitoringLogs || []).filter(
-        l => String(l.nopol || '').toUpperCase() === String(driverSession.nopol || '').toUpperCase()
+        l => String(l.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '') === targetNormNopol
       );
 
       shell.innerHTML = `
         <header class="bg-espresso-900 text-white px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
           <div>
             <div class="font-display font-extrabold text-base sm:text-lg">PORTAL MONITORING DRIVER — AKL</div>
-            <div class="text-xs text-emerald-300 font-mono">${escapeHtml(driverSession.nopol)} • SJ: ${escapeHtml(driverSession.nomorSuratJalan)} (${escapeHtml(driverSession.idbooking)})</div>
+            <div class="text-xs text-emerald-300 font-mono">${escapeHtml(driverSession.nopol)} • Booking Terakhir: ${escapeHtml(driverSession.idbooking)} • SJ: ${escapeHtml(driverSession.nomorSuratJalan)}</div>
           </div>
           <button type="button" onclick="logoutToGateway()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer">
             Keluar / Ganti Portal
@@ -1592,14 +1644,31 @@
           <div class="bg-white p-5 rounded-3xl border border-stone-200 shadow-xs space-y-4 text-xs">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
               <div>
-                <div class="font-bold text-espresso-900 text-sm">${escapeHtml(driverSession.konsumen)}</div>
-                <div class="text-stone-500">Rute: <strong>${escapeHtml(driverSession.origin)} &rarr; ${escapeHtml(driverSession.destinasi)}</strong></div>
+                <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase mb-1">
+                  <i data-lucide="check-circle-2" class="w-3 h-3"></i>
+                  <span>Booking Terakhir Unit ${escapeHtml(driverSession.nopol)}</span>
+                </div>
+                <div class="font-bold text-espresso-900 text-sm">${escapeHtml(driverSession.konsumen)} (${escapeHtml(driverSession.idbooking)})</div>
+                <div class="text-stone-500">Rute: <strong>${escapeHtml(driverSession.origin)} &rarr; ${escapeHtml(driverSession.destinasi)}</strong> • SJ: <strong class="font-mono">${escapeHtml(driverSession.nomorSuratJalan)}</strong></div>
               </div>
               <div class="text-right">
                 <div class="font-semibold text-stone-800">${escapeHtml(driverSession.driverName)}</div>
                 <div class="font-mono text-emerald-700">${escapeHtml(driverSession.driverHp)}</div>
               </div>
             </div>
+
+            ${nopolBookings.length > 1 ? `
+              <div class="p-3 rounded-2xl bg-ivory-50 border border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span class="font-semibold text-stone-700">Order Aktif Nopol ${escapeHtml(driverSession.nopol)}:</span>
+                <select onchange="switchDriverActiveBooking(this.value)" class="px-3 py-1.5 rounded-xl border border-stone-300 bg-white font-mono text-xs font-semibold">
+                  ${nopolBookings.map((b, idx) => `
+                    <option value="${b.id}" ${b.id === driverSession.bookingId ? 'selected' : ''}>
+                      ${idx === 0 ? '[TERBARU] ' : ''}${escapeHtml(b.idbooking)} • ${formatDateDisplay(b.tanggal)} • SJ: ${escapeHtml(b.nomorSuratJalan || '-')} (${escapeHtml(b.destinasi)})
+                    </option>
+                  `).join('')}
+                </select>
+              </div>
+            ` : ''}
 
             <!-- GPS Location Strip -->
             <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
