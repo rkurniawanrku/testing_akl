@@ -446,36 +446,531 @@
     const DEFAULT_FIREBASE_URL = HARDCODED_FIREBASE_URL;
 
     let activeFirebaseUrl = HARDCODED_FIREBASE_URL;
-    let isMasterUnlocked = sessionStorage.getItem(STORAGE_KEY_MASTER_SESSION) === '1';
-// ... existing code ... -->
-    function resetFirebaseUrlToDefault() {
-      const inp = document.getElementById('inpFirebaseUrl');
-      if (inp) inp.value = HARDCODED_FIREBASE_URL;
+    let isMasterUnlocked = false;
+    try {
+      isMasterUnlocked = sessionStorage.getItem(STORAGE_KEY_MASTER_SESSION) === '1';
+    } catch (e) {
+      isMasterUnlocked = false;
     }
 
-    async function saveFirebaseEndpoint(e, mode = 'pull') {
+    const COA = {
+      KAS_BANK: '1101 - Kas & Bank Operasional',
+      PIUTANG_USAHA: '1102 - Piutang Usaha',
+      PAJAK_DIMUKA: '1103 - PPh 23 Dibayar Dimuka',
+      AKTIVA_TETAP: '1201 - Aktiva Tetap (Harga Perolehan)',
+      AKUM_PENYUSUTAN: '1202 - Akumulasi Penyusutan Aktiva',
+      HUTANG_USAHA: '2101 - Hutang Usaha & Vendor',
+      HUTANG_VENDOR_VM: '2102 - Hutang Mitra / Vendor (VM)',
+      HUTANG_PAJAK: '2103 - Hutang Pajak (PPN Keluaran)',
+      MODAL_AWAL: '3101 - Modal Disetor & Saldo Awal',
+      PENDAPATAN_JASA: '4101 - Pendapatan Jasa Logistik',
+      HPP_UANG_JALAN: '5101 - Beban Operasional Order / UJ (Organik)',
+      HPP_VENDOR_VM: '5102 - Beban Sewa Vendor (VM)',
+      BEBAN_SEWA_ARMADA: '6101 - Beban Sewa Armada Bulanan',
+      BEBAN_GAJI: '6102 - Beban Gaji & Tunjangan Karyawan',
+      BEBAN_OPERASIONAL: '6103 - Beban Operasional Kantor',
+      BEBAN_SEWA_KANTOR: '6104 - Beban Sewa Kantor & Utilitas Rutin',
+      BEBAN_PENYUSUTAN: '6105 - Beban Penyusutan Aktiva Tetap',
+      BEBAN_LAIN: '6199 - Beban Administrasi & Lainnya'
+    };
+
+    const EXCEL_HEADERS = [
+      'idbooking', 'Tanggal', 'Konsumen', 'Tipe Unit', 'Nopol', 'ID Investor',
+      'ID Asset', 'Origin', 'Destinasi', 'Nomor Surat Jalan', 'Nama Vendor',
+      'Driver', 'Selling', 'Multidrop Selling', 'Helper', 'TKBM Selling',
+      'Inap Selling', 'SELLING', 'Buying/UJ', 'Multidrop B', 'Qty',
+      'Multidrop Buying', 'Helper', 'TKBM Buying', 'Inap Buying', 'BUYING',
+      'Margin', 'Presentase', 'No Invoice', 'Tanggal INV', 'Tanggal JTO',
+      'Tanggal Bayar', 'Nominal Pembayaran', 'Nama Kapal', 'Tanggal Muat',
+      'Jam Muat', 'Tanggal Bongkar', 'Jam bongkar', 'SLA Aktual', 'Status'
+    ];
+
+    const DEFAULT_STATE = {
+      company: {
+        name: 'PT AMANAH KREASI LOGISTIK',
+        address1: 'Jl. Raya Logistik No. 42, Jakarta Timur, Indonesia',
+        phone: '+62 21 8899 7766',
+        email: 'billing@amanahlogistik.com',
+        npwp: '42.112.845.1-001.000',
+        bankName: 'Bank Mandiri Cabang Jakarta',
+        bankAcc: '123-00-0987654-3',
+        bankHolder: 'PT AMANAH KREASI LOGISTIK'
+      },
+      bookings: [],
+      monitoringLogs: [],
+      invoices: [],
+      biayaOperasional: [],
+      biayaRutin: [],
+      rentalArmada: [],
+      karyawan: [],
+      aktiva: [],
+      jurnal: []
+    };
+
+    let appState = typeof structuredClone === 'function'
+      ? structuredClone(DEFAULT_STATE)
+      : JSON.parse(JSON.stringify(DEFAULT_STATE));
+
+    let currentPage = 'dashboard';
+    let filterYear = 'ALL';
+    let filterMonth = 'ALL';
+    let bookingSearch = '';
+    let bookingAssetFilter = 'ALL';
+    let bookingInvFilter = 'ALL';
+    let biayaOrderTab = 'VM';
+    let jurnalAccountFilter = 'ALL';
+    let laporanTab = 'labarugi';
+    let chartCustomer = null;
+    let chartDestinasi = null;
+    let driverSession = null;
+    let erpSessionUser = null;
+    let lastCloudTimestamp = 0;
+    let isSyncingCloud = false;
+    let pendingDriverPhotoDataUrl = '';
+    let pendingDriverPhotoSizeKB = 0;
+    let activeCameraStream = null;
+    let latestGpsCoords = null;
+    let latestGpsLocationText = '';
+
+    function cloneDefaultState() {
+      return typeof structuredClone === 'function'
+        ? structuredClone(DEFAULT_STATE)
+        : JSON.parse(JSON.stringify(DEFAULT_STATE));
+    }
+
+    // =========================================================================
+    // 2. GATEWAY LOGIN PORTAL (PILIH PORTAL DRIVER VS KERTAS KERJA ERP)
+    // =========================================================================
+    function switchGatewayTab(tab) {
+      const btnDriver = document.getElementById('btnSelectGatewayDriver');
+      const btnErp = document.getElementById('btnSelectGatewayErp');
+      const formDriver = document.getElementById('gatewayDriverForm');
+      const formErp = document.getElementById('gatewayErpForm');
+      if (!btnDriver || !btnErp || !formDriver || !formErp) return;
+
+      if (tab === 'driver') {
+        btnDriver.className = 'text-left p-5 rounded-2xl border-2 border-emerald-600 bg-emerald-50/40 transition-all cursor-pointer flex flex-col justify-between gap-3';
+        btnErp.className = 'text-left p-5 rounded-2xl border-2 border-stone-200 bg-white hover:border-terracotta-400 transition-all cursor-pointer flex flex-col justify-between gap-3';
+        formDriver.classList.remove('hidden');
+        formErp.classList.add('hidden');
+      } else {
+        btnErp.className = 'text-left p-5 rounded-2xl border-2 border-terracotta-600 bg-terracotta-50/40 transition-all cursor-pointer flex flex-col justify-between gap-3';
+        btnDriver.className = 'text-left p-5 rounded-2xl border-2 border-stone-200 bg-white hover:border-emerald-400 transition-all cursor-pointer flex flex-col justify-between gap-3';
+        formErp.classList.remove('hidden');
+        formDriver.classList.add('hidden');
+      }
+    }
+
+    function onGatewayErpRoleChange(role) {
+      const wrap = document.getElementById('gwMasterPwdWrap');
+      const pwdInp = document.getElementById('gwMasterPwdInput');
+      if (!wrap) return;
+      if (role === 'master') {
+        wrap.classList.remove('hidden');
+        if (pwdInp) pwdInp.required = true;
+      } else {
+        wrap.classList.add('hidden');
+        if (pwdInp) {
+          pwdInp.required = false;
+          pwdInp.value = '';
+        }
+      }
+    }
+
+    function formatPhoneDriver(raw) {
+      const digits = String(raw || '').replace(/\D/g, '');
+      if (!digits) return '';
+      if (digits.length <= 4) return digits;
+      if (digits.length <= 8) return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+      return `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8, 13)}`;
+    }
+
+    function submitGatewayErpLogin(e) {
       if (e) e.preventDefault();
-      const inp = document.getElementById('inpFirebaseUrl');
-      const normalized = normalizeFirebaseEndpoint(inp ? inp.value : '');
-      if (!normalized || !/^https?:\/\//i.test(normalized)) {
-        showToast('Masukkan link URL Firebase yang valid (diawali https://).', 'error');
+      const roleEl = document.getElementById('gwErpRole');
+      const nameEl = document.getElementById('gwErpOperatorName');
+      const pwdEl = document.getElementById('gwMasterPwdInput');
+
+      const role = roleEl ? roleEl.value : 'staff';
+      const operatorName = (nameEl && nameEl.value.trim()) ? nameEl.value.trim() : 'Admin Operasional AKL';
+
+      if (role === 'master') {
+        const pwd = pwdEl ? pwdEl.value.trim() : '';
+        if (pwd !== MASTER_ADMIN_PASSWORD) {
+          showToast('Password Master Admin tidak sesuai!', 'error');
+          if (pwdEl) pwdEl.focus();
+          return;
+        }
+        isMasterUnlocked = true;
+        try {
+          sessionStorage.setItem(STORAGE_KEY_MASTER_SESSION, '1');
+        } catch (err) {}
+      }
+
+      erpSessionUser = {
+        name: operatorName,
+        role: isMasterUnlocked ? 'MASTER_ADMIN' : 'STAFF'
+      };
+      driverSession = null;
+
+      try {
+        sessionStorage.setItem(STORAGE_KEY_ERP_SESSION, JSON.stringify(erpSessionUser));
+      } catch (err) {}
+
+      applyActiveShellVisibility();
+      renderMasterAdminToolbar();
+      navigate('dashboard');
+      showToast(`Selamat datang, ${operatorName}!`, 'success');
+    }
+
+    function submitGatewayDriverLogin(e) {
+      if (e) e.preventDefault();
+      const keyInp = document.getElementById('gwDriverKey');
+      const nameInp = document.getElementById('gwDriverName');
+      const hpInp = document.getElementById('gwDriverHp');
+
+      const rawKey = (keyInp ? keyInp.value : '').trim().toUpperCase();
+      const driverName = (nameInp ? nameInp.value : '').trim();
+      const driverHp = formatPhoneDriver(hpInp ? hpInp.value : '');
+
+      if (!rawKey || !driverName || !driverHp) {
+        showToast('Harap isi Nopol / No. Surat Jalan, Nama Driver, dan No. HP.', 'warning');
         return;
       }
 
-      activeFirebaseUrl = normalized;
-      try {
-        localStorage.setItem(STORAGE_KEY_FB_URL, activeFirebaseUrl);
-      } catch (err) {
-        // Ignore storage restriction
-      }
-      lastCloudTimestamp = 0;
-      closeModal();
+      const normKey = rawKey.replace(/[\s\-\/]+/g, '');
+      const matchedBooking = (appState.bookings || []).find(b => {
+        const bNopol = String(b.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '');
+        const bSj = String(b.nomorSuratJalan || '').toUpperCase().replace(/[\s\-\/]+/g, '');
+        const bId = String(b.idbooking || '').toUpperCase().replace(/[\s\-\/]+/g, '');
+        return (bNopol && bNopol === normKey) || (bSj && bSj === normKey) || (bId && bId === normKey);
+      });
 
-      if (mode === 'push') {
-        const ok = await pushStateToFirebase();
-        showToast(ok ? 'Link Firebase disimpan & data lokal berhasil dikirim ke server!' : 'Link disimpan, namun gagal mengirim ke server.', ok ? 'success' : 'warning');
+      if (!matchedBooking) {
+        showToast('Nopol atau No. Surat Jalan tidak ditemukan di daftar Booking Order aktif. Periksa kembali atau hubungi kantor.', 'error');
+        return;
+      }
+
+      driverSession = {
+        bookingId: matchedBooking.id,
+        idbooking: matchedBooking.idbooking,
+        nopol: matchedBooking.nopol,
+        nomorSuratJalan: matchedBooking.nomorSuratJalan || '-',
+        konsumen: matchedBooking.konsumen,
+        origin: matchedBooking.origin,
+        destinasi: matchedBooking.destinasi,
+        driverName,
+        driverHp
+      };
+      erpSessionUser = null;
+
+      applyActiveShellVisibility();
+      renderDriverPortalView();
+      showToast(`Login Driver berhasil: ${matchedBooking.nopol} (${matchedBooking.idbooking})`, 'success');
+    }
+
+    function logoutToGateway() {
+      stopDriverCameraStream();
+      driverSession = null;
+      erpSessionUser = null;
+      try {
+        sessionStorage.removeItem(STORAGE_KEY_ERP_SESSION);
+      } catch (err) {}
+      applyActiveShellVisibility();
+    }
+
+    function applyActiveShellVisibility() {
+      const gatewayEl = document.getElementById('gatewayLoginShell');
+      const appEl = document.getElementById('appMainShell');
+      const driverEl = document.getElementById('driverPortalShell');
+      const userLabel = document.getElementById('sidebarActiveUserLabel');
+
+      if (driverSession) {
+        if (gatewayEl) gatewayEl.classList.add('hidden');
+        if (appEl) {
+          appEl.classList.add('hidden');
+          appEl.classList.remove('flex');
+        }
+        if (driverEl) {
+          driverEl.classList.remove('hidden');
+          driverEl.classList.add('flex');
+        }
+      } else if (erpSessionUser) {
+        if (gatewayEl) gatewayEl.classList.add('hidden');
+        if (driverEl) {
+          driverEl.classList.add('hidden');
+          driverEl.classList.remove('flex');
+        }
+        if (appEl) {
+          appEl.classList.remove('hidden');
+          appEl.classList.add('flex');
+        }
+        if (userLabel) {
+          userLabel.textContent = `${erpSessionUser.name}${isMasterUnlocked ? ' (Master)' : ''}`;
+        }
       } else {
-        await pullStateFromFirebase(true);
+        if (gatewayEl) gatewayEl.classList.remove('hidden');
+        if (appEl) {
+          appEl.classList.add('hidden');
+          appEl.classList.remove('flex');
+        }
+        if (driverEl) {
+          driverEl.classList.add('hidden');
+          driverEl.classList.remove('flex');
+        }
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 3. FORMATTERS & HELPERS (ACCOUNTING & DD-MM-YY)
+    // =========================================================================
+    const Formatters = {
+      formatAccounting(val, withPrefix = true) {
+        const n = Math.round(parseNumber(val));
+        const absStr = Math.abs(n).toLocaleString('id-ID');
+        if (n < 0) return withPrefix ? `(Rp ${absStr})` : `(${absStr})`;
+        return withPrefix ? `Rp ${absStr}` : absStr;
+      },
+      formatNumber(val) {
+        return Math.round(parseNumber(val)).toLocaleString('id-ID');
+      },
+      parseAccounting(raw) {
+        return parseNumber(raw);
+      },
+      formatDateDDMMYY(iso) {
+        if (!iso || iso === '-' || String(iso).toUpperCase() === 'CASH TO CASH') return iso || '-';
+        const clean = String(iso).split('T')[0].trim();
+        const parts = clean.split('-');
+        if (parts.length === 3) {
+          return `${parts[2].padStart(2, '0')}-${parts[1].padStart(2, '0')}-${parts[0].slice(-2)}`;
+        }
+        return clean;
+      }
+    };
+
+    function parseNumber(val) {
+      if (val === null || val === undefined || val === '' || val === '-') return 0;
+      if (typeof val === 'number') return isNaN(val) ? 0 : val;
+      let str = String(val).trim();
+      const isNegative = str.startsWith('(') && str.endsWith(')');
+      if (isNegative) str = str.slice(1, -1);
+      str = str.replace(/Rp/gi, '').replace(/\s+/g, '');
+      if (str.includes('.') && str.includes(',')) {
+        str = str.replace(/\./g, '').replace(',', '.');
+      } else if (str.includes('.')) {
+        const dotParts = str.split('.');
+        if (dotParts.length > 2 || (dotParts[1] && dotParts[1].length === 3)) {
+          str = str.replace(/\./g, '');
+        }
+      } else if (str.includes(',')) {
+        str = str.replace(/,/g, '.');
+      }
+      const num = parseFloat(str.replace(/[^0-9.-]/g, ''));
+      if (isNaN(num)) return 0;
+      return isNegative ? -Math.abs(num) : num;
+    }
+
+    function formatRupiah(val) {
+      return Formatters.formatAccounting(val, true);
+    }
+
+    function formatNumber(val) {
+      return Formatters.formatNumber(val);
+    }
+
+    function formatDateDisplay(iso) {
+      return Formatters.formatDateDDMMYY(iso);
+    }
+
+    function getTodayISO() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function formatSyncClockHHMM(d) {
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function generateUID(prefix = 'ID') {
+      return `${prefix}-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+    }
+
+    function generateBookingID(tanggalISO, excludeId = null) {
+      const dateStr = tanggalISO || getTodayISO();
+      const yearFull = dateStr.substring(0, 4);
+      const yy = dateStr.substring(2, 4);
+      const mm = dateStr.substring(5, 7);
+      const sameYear = (appState.bookings || []).filter(b => {
+        if (excludeId && b.id === excludeId) return false;
+        return String(b.tanggal || '').startsWith(yearFull) || String(b.idbooking || '').startsWith(`AKL${yy}`);
+      });
+      let maxSeq = sameYear.length;
+      sameYear.forEach(b => {
+        const m = String(b.idbooking || '').match(/^AKL\d{4}(\d{4})$/);
+        if (m) {
+          const seq = parseInt(m[1], 10);
+          if (seq > maxSeq) maxSeq = seq;
+        }
+      });
+      return `AKL${yy}${mm}${String(maxSeq + 1).padStart(4, '0')}`;
+    }
+
+    function calculateSLA(tglMuat, jamMuat, tglBongkar, jamBongkar) {
+      if (!tglMuat || !tglBongkar) return '-';
+      const s = new Date(`${tglMuat}T${jamMuat || '00:00'}:00`);
+      const e = new Date(`${tglBongkar}T${jamBongkar || '00:00'}:00`);
+      if (isNaN(s.getTime()) || isNaN(e.getTime())) return '-';
+      const diffMs = e.getTime() - s.getTime();
+      if (diffMs < 0) return '0 Jam 0 Menit';
+      const totalMins = Math.floor(diffMs / 60000);
+      return `${Math.floor(totalMins / 60)} Jam ${totalMins % 60} Menit`;
+    }
+
+    function terbilangRupiah(angka) {
+      const n = Math.abs(Math.round(parseNumber(angka)));
+      if (n === 0) return 'Nol Rupiah';
+      const satuan = ['', 'Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'Delapan', 'Sembilan', 'Sepuluh', 'Sebelas'];
+      function toWords(x) {
+        if (x < 12) return satuan[x];
+        if (x < 20) return toWords(x - 10) + ' Belas';
+        if (x < 100) return toWords(Math.floor(x / 10)) + ' Puluh' + (x % 10 ? ' ' + toWords(x % 10) : '');
+        if (x < 200) return 'Seratus' + (x - 100 ? ' ' + toWords(x - 100) : '');
+        if (x < 1000) return toWords(Math.floor(x / 100)) + ' Ratus' + (x % 100 ? ' ' + toWords(x % 100) : '');
+        if (x < 2000) return 'Seribu' + (x - 1000 ? ' ' + toWords(x - 1000) : '');
+        if (x < 1000000) return toWords(Math.floor(x / 1000)) + ' Ribu' + (x % 1000 ? ' ' + toWords(x % 1000) : '');
+        if (x < 1000000000) return toWords(Math.floor(x / 1000000)) + ' Juta' + (x % 1000000 ? ' ' + toWords(x % 1000000) : '');
+        return toWords(Math.floor(x / 1000000000)) + ' Miliar' + (x % 1000000000 ? ' ' + toWords(x % 1000000000) : '');
+      }
+      return `${toWords(n)} Rupiah`;
+    }
+
+    function parseFlexibleDate(raw) {
+      if (!raw || raw === '-' || String(raw).trim() === '') return '';
+      if (typeof raw === 'number') {
+        const d = new Date(Math.floor(raw - 25569) * 86400 * 1000);
+        if (!isNaN(d.getTime())) {
+          return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+        }
+      }
+      const str = String(raw).trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.substring(0, 10);
+      const m = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+      if (m) {
+        const yy = m[3].length === 2 ? '20' + m[3] : m[3];
+        return `${yy}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      }
+      return '';
+    }
+
+    function parseFlexibleTime(raw) {
+      if (raw === null || raw === undefined || raw === '' || raw === '-') return '';
+      if (typeof raw === 'number') {
+        const mins = Math.round(raw * 24 * 60);
+        return `${String(Math.floor(mins / 60) % 24).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+      }
+      const m = String(raw).trim().match(/^(\d{1,2}):(\d{2})/);
+      return m ? `${m[1].padStart(2, '0')}:${m[2]}` : '';
+    }
+
+    function bindAccountingInputs(rootEl = document) {
+      rootEl.querySelectorAll('.acc-input').forEach(inp => {
+        if (inp.dataset.accBound === '1') return;
+        inp.dataset.accBound = '1';
+        inp.addEventListener('input', function () {
+          const rawDigits = this.value.replace(/[^0-9]/g, '');
+          this.value = rawDigits ? parseInt(rawDigits, 10).toLocaleString('id-ID') : '';
+        });
+      });
+    }
+
+    // =========================================================================
+    // 4. FIREBASE REALTIME DATABASE SYNC ENGINE
+    // =========================================================================
+    function hasMeaningfulData(st) {
+      if (!st || typeof st !== 'object') return false;
+      return Boolean(
+        (Array.isArray(st.bookings) && st.bookings.length > 0) ||
+        (Array.isArray(st.jurnal) && st.jurnal.length > 0) ||
+        (Array.isArray(st.invoices) && st.invoices.length > 0) ||
+        (Array.isArray(st.monitoringLogs) && st.monitoringLogs.length > 0)
+      );
+    }
+
+    function normalizeFirebaseEndpoint(rawUrl) {
+      let clean = String(rawUrl || '').trim();
+      if (!clean) return '';
+      clean = clean.replace(/\/+$/, '');
+      if (!clean.endsWith('.json')) {
+        clean = `${clean}/akl_logistik_erp.json`;
+      }
+      return clean;
+    }
+
+    function updateCloudBadge(status, label) {
+      const sideEl = document.getElementById('cloudStatusIndicator');
+      const gwEl = document.getElementById('gatewaySyncStatus');
+      if (status === 'online') {
+        if (sideEl) {
+          sideEl.innerHTML = `
+            <span class="flex items-center gap-1.5 text-emerald-400 font-semibold">
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+              <span>${escapeHtml(label || 'Online')}</span>
+            </span>
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-stone-400"></i>
+          `;
+        }
+        if (gwEl) {
+          gwEl.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-950/90 border border-emerald-700/80 text-[11px] font-semibold text-emerald-300 self-start sm:self-auto';
+          gwEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span><span>Cloud Aktif (${escapeHtml(label || 'Sinkron')})</span>`;
+        }
+      } else {
+        if (sideEl) {
+          sideEl.innerHTML = `
+            <span class="flex items-center gap-1.5 text-amber-400 font-semibold">
+              <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+              <span>${escapeHtml(label || 'Mode Lokal')}</span>
+            </span>
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-stone-400"></i>
+          `;
+        }
+        if (gwEl) {
+          gwEl.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-950/90 border border-amber-700/80 text-[11px] font-semibold text-amber-300 self-start sm:self-auto';
+          gwEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>${escapeHtml(label || 'Cache Lokal')}</span>`;
+        }
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    async function pushStateToFirebase() {
+      const now = Date.now();
+      lastCloudTimestamp = now;
+      try {
+        const res = await fetch(activeFirebaseUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            updatedAt: now,
+            company: 'PT Amanah Kreasi Logistik',
+            state: appState
+          })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        updateCloudBadge('online', 'Tersimpan ' + formatSyncClockHHMM(new Date()));
+        return true;
+      } catch (err) {
+        updateCloudBadge('offline', 'Cache Lokal');
+        return false;
       }
     }
 // ... existing code ... -->
@@ -507,7 +1002,7 @@
               await pushStateToFirebase();
             } else if (remoteUpdatedAt >= lastCloudTimestamp || !hasMeaningfulData(appState)) {
               lastCloudTimestamp = remoteUpdatedAt || Date.now();
-              appState = { ...structuredClone(DEFAULT_STATE), ...remoteState };
+              appState = { ...cloneDefaultState(), ...remoteState };
               appState.company = { ...DEFAULT_STATE.company, ...(remoteState.company || {}) };
               appState.bookings = Array.isArray(remoteState.bookings) ? remoteState.bookings : [];
               appState.monitoringLogs = Array.isArray(remoteState.monitoringLogs) ? remoteState.monitoringLogs : [];
@@ -563,15 +1058,2023 @@
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          appState = { ...structuredClone(DEFAULT_STATE), ...parsed };
+          appState = { ...cloneDefaultState(), ...parsed };
           appState.company = { ...DEFAULT_STATE.company, ...(parsed.company || {}) };
           appState.monitoringLogs = Array.isArray(parsed.monitoringLogs) ? parsed.monitoringLogs : [];
         } else {
-          // Leave empty until initial Firebase pull finishes so a new device pulls cloud data first
-          appState = structuredClone(DEFAULT_STATE);
+          appState = cloneDefaultState();
         }
       } catch (err) {
-        appState = structuredClone(DEFAULT_STATE);
+        appState = cloneDefaultState();
       }
     }
-// ... existing code ... -->
+
+    // =========================================================================
+    // 5. DOUBLE-ENTRY ACCOUNTING ENGINE & SEED DATA
+    // =========================================================================
+    function upsertJournalEntry({ ref, tanggal, keterangan, entries }) {
+      const valid = (entries || []).filter(e => parseNumber(e.debit) > 0 || parseNumber(e.kredit) > 0);
+      if (valid.length === 0) {
+        removeJournalByRef(ref);
+        return;
+      }
+      const idx = appState.jurnal.findIndex(j => j.ref === ref);
+      const record = {
+        id: idx >= 0 ? appState.jurnal[idx].id : generateUID('JRN'),
+        tanggal: tanggal || getTodayISO(),
+        ref,
+        keterangan,
+        entries: valid.map(e => ({
+          akun: e.akun,
+          debit: Math.round(parseNumber(e.debit)),
+          kredit: Math.round(parseNumber(e.kredit))
+        }))
+      };
+      if (idx >= 0) appState.jurnal[idx] = record;
+      else appState.jurnal.unshift(record);
+    }
+
+    function removeJournalByRef(ref) {
+      appState.jurnal = (appState.jurnal || []).filter(j => j.ref !== ref);
+    }
+
+    function syncBookingJournals(b) {
+      const refRev = `REV-${b.idbooking}`;
+      const refCost = `HPP-${b.idbooking}`;
+      const isCash = b.skemaInvoice === 'Cash to Cash' || String(b.noInvoice || '').toUpperCase() === 'CASH TO CASH';
+      const isPaid = Boolean(b.tglBayar && b.tglBayar !== '-');
+
+      if (b.totalSelling > 0) {
+        const debitAcc = (isCash || isPaid) ? COA.KAS_BANK : COA.PIUTANG_USAHA;
+        upsertJournalEntry({
+          ref: refRev,
+          tanggal: b.tanggal,
+          keterangan: `Pendapatan Order ${b.idbooking} - ${b.konsumen} (${b.origin} -> ${b.destinasi})`,
+          entries: [
+            { akun: debitAcc, debit: b.totalSelling, kredit: 0 },
+            { akun: COA.PENDAPATAN_JASA, debit: 0, kredit: b.totalSelling }
+          ]
+        });
+      } else {
+        removeJournalByRef(refRev);
+      }
+
+      if (b.totalBuying > 0) {
+        if (b.idAsset === 'VM') {
+          const isVmSettled = Boolean(b.vmPaidDate);
+          upsertJournalEntry({
+            ref: refCost,
+            tanggal: b.tanggal,
+            keterangan: `Biaya Sewa Vendor VM ${b.idbooking} - ${b.namaVendor || 'Mitra VM'}`,
+            entries: [
+              { akun: COA.HPP_VENDOR_VM, debit: b.totalBuying, kredit: 0 },
+              { akun: isVmSettled ? COA.KAS_BANK : COA.HUTANG_VENDOR_VM, debit: 0, kredit: b.totalBuying }
+            ]
+          });
+        } else {
+          upsertJournalEntry({
+            ref: refCost,
+            tanggal: b.tanggal,
+            keterangan: `Uang Jalan Order Organik ${b.idbooking} (${b.nopol || 'Unit'})`,
+            entries: [
+              { akun: COA.HPP_UANG_JALAN, debit: b.totalBuying, kredit: 0 },
+              { akun: COA.KAS_BANK, debit: 0, kredit: b.totalBuying }
+            ]
+          });
+        }
+      } else {
+        removeJournalByRef(refCost);
+      }
+    }
+
+    function syncInvoiceSettlementJournal(inv) {
+      const ref = `INV-PAY-${inv.noInvoice}`;
+      if (inv.status === 'Lunas' && inv.tglBayar) {
+        const sub = parseNumber(inv.subtotalSelling);
+        const ppn = parseNumber(inv.ppnNominal);
+        const pph = parseNumber(inv.pphNominal);
+        const kas = parseNumber(inv.nominalPembayaran) || (sub + ppn - pph);
+        const entries = [{ akun: COA.KAS_BANK, debit: kas, kredit: 0 }];
+        if (pph > 0) entries.push({ akun: COA.PAJAK_DIMUKA, debit: pph, kredit: 0 });
+        entries.push({ akun: COA.PIUTANG_USAHA, debit: 0, kredit: sub });
+        if (ppn > 0) entries.push({ akun: COA.HUTANG_PAJAK, debit: 0, kredit: ppn });
+        upsertJournalEntry({
+          ref,
+          tanggal: inv.tglBayar,
+          keterangan: `Pelunasan Invoice ${inv.noInvoice} - ${inv.konsumen}`,
+          entries
+        });
+      } else {
+        removeJournalByRef(ref);
+      }
+    }
+
+    function buildBookingRecord(raw) {
+      const sellingPokok = parseNumber(raw.sellingPokok);
+      const multidropSelling = parseNumber(raw.multidropSelling);
+      const helperSelling = parseNumber(raw.helperSelling);
+      const tkbmSelling = parseNumber(raw.tkbmSelling);
+      const inapSelling = parseNumber(raw.inapSelling);
+      const totalSelling = sellingPokok + multidropSelling + helperSelling + tkbmSelling + inapSelling;
+
+      const buyingUJ = parseNumber(raw.buyingUJ);
+      const multidropB = parseNumber(raw.multidropB);
+      const qty = raw.qty !== undefined && raw.qty !== '' ? parseNumber(raw.qty) : (multidropB > 0 ? 1 : 0);
+      const multidropBuying = raw.multidropBuying !== undefined && raw.multidropBuying !== ''
+        ? parseNumber(raw.multidropBuying)
+        : (multidropB * (qty || 1));
+      const helperBuying = parseNumber(raw.helperBuying);
+      const tkbmBuying = parseNumber(raw.tkbmBuying);
+      const inapBuying = parseNumber(raw.inapBuying);
+      const totalBuying = buyingUJ + multidropBuying + helperBuying + tkbmBuying + inapBuying;
+
+      const margin = totalSelling - totalBuying;
+      const persentase = totalSelling > 0 ? (margin / totalSelling) * 100 : 0;
+      const skemaInvoice = raw.skemaInvoice === 'Cash to Cash' ? 'Cash to Cash' : 'Normal';
+
+      let noInvoice = String(raw.noInvoice || '').trim();
+      let tglInv = raw.tglInv || '';
+      let tglJto = raw.tglJto || '';
+      let tglBayar = raw.tglBayar || '';
+      let nominalPembayaran = parseNumber(raw.nominalPembayaran);
+
+      if (skemaInvoice === 'Cash to Cash') {
+        noInvoice = 'CASH TO CASH';
+        tglInv = raw.tanggal || getTodayISO();
+        tglJto = raw.tanggal || getTodayISO();
+        tglBayar = tglBayar || raw.tanggal || getTodayISO();
+        if (nominalPembayaran <= 0) nominalPembayaran = totalSelling;
+      }
+
+      return {
+        id: raw.id || generateUID('BKG'),
+        idbooking: raw.idbooking || generateBookingID(raw.tanggal),
+        tanggal: raw.tanggal || getTodayISO(),
+        konsumen: String(raw.konsumen || '').trim(),
+        tipeUnit: String(raw.tipeUnit || '').trim(),
+        nopol: String(raw.nopol || '').trim().toUpperCase(),
+        idInvestor: String(raw.idInvestor || '-').trim(),
+        idAsset: raw.idAsset === 'VM' ? 'VM' : 'Organik',
+        origin: String(raw.origin || '').trim(),
+        destinasi: String(raw.destinasi || '').trim(),
+        nomorSuratJalan: String(raw.nomorSuratJalan || '').trim().toUpperCase(),
+        namaVendor: String(raw.namaVendor || '-').trim(),
+        driver: String(raw.driver || '').trim(),
+        namaKapal: String(raw.namaKapal || '-').trim(),
+        sellingPokok, multidropSelling, helperSelling, tkbmSelling, inapSelling, totalSelling,
+        buyingUJ, multidropB, qty, multidropBuying, helperBuying, tkbmBuying, inapBuying, totalBuying,
+        margin, persentase,
+        skemaInvoice,
+        noInvoice, tglInv, tglJto, tglBayar, nominalPembayaran,
+        vmPaidDate: raw.vmPaidDate || '',
+        vmPaidAmount: parseNumber(raw.vmPaidAmount),
+        tglMuat: raw.tglMuat || '',
+        jamMuat: raw.jamMuat || '',
+        tglBongkar: raw.tglBongkar || '',
+        jamBongkar: raw.jamBongkar || '',
+        slaAktual: calculateSLA(raw.tglMuat, raw.jamMuat, raw.tglBongkar, raw.jamBongkar),
+        status: raw.status || (raw.tglBongkar ? 'Sudah Bongkar' : 'Dalam Perjalanan')
+      };
+    }
+
+    function seedDemoData() {
+      const today = getTodayISO();
+      const yy = today.substring(2, 4);
+      const mm = today.substring(5, 7);
+
+      appState = cloneDefaultState();
+      appState.rentalArmada = [
+        { id: 'ARM-01', kode: 'ORG-CDDL-01', nopol: 'B 9894 FXX', tipeUnit: 'CDDL', mitra: 'PT Armada Sejahtera', sewaBulanan: 13500000, tglMulai: `${today.substring(0, 4)}-01-01`, tglAkhir: `${today.substring(0, 4)}-12-31` },
+        { id: 'ARM-02', kode: 'ORG-WBX-02', nopol: 'B 9383 SCS', tipeUnit: 'Wingbox', mitra: 'CV Mitra Logistik', sewaBulanan: 21000000, tglMulai: `${today.substring(0, 4)}-01-01`, tglAkhir: `${today.substring(0, 4)}-12-31` }
+      ];
+      appState.karyawan = [
+        { id: 'KAR-01', nik: 'AKL-001', nama: 'Hendro Wijaya', jabatan: 'Operations Manager', statusKontrak: 'PKWTT (Tetap)', berlakuSampai: '2030-12-31', gajiBulanan: 9000000, riwayatGaji: [] },
+        { id: 'KAR-02', nik: 'AKL-002', nama: 'Rina Marlina', jabatan: 'Finance & Billing', statusKontrak: 'PKWT (Kontrak)', berlakuSampai: `${today.substring(0, 4)}-12-31`, gajiBulanan: 6500000, riwayatGaji: [] }
+      ];
+      appState.biayaRutin = [
+        { id: 'RTN-01', nama: 'Sewa Kantor & Pool Jakarta Timur', akunBeban: COA.BEBAN_SEWA_KANTOR, nominal: 8000000, tglJatuhTempo: 5, lastPostedPeriod: '' },
+        { id: 'RTN-02', nama: 'Internet Fiber & GPS Tracking', akunBeban: COA.BEBAN_SEWA_KANTOR, nominal: 1750000, tglJatuhTempo: 15, lastPostedPeriod: '' }
+      ];
+      appState.aktiva = [
+        { id: 'AST-01', kode: 'FA-001', nama: 'Unit CDDL B 9112 KLM (Milik Sendiri)', kategori: 'Kendaraan Operasional', tglPerolehan: '2025-01-15', hargaPerolehan: 380000000, umurBulan: 60, nilaiResidu: 80000000, akumPenyusutan: 55000000, lastDepreciatedPeriod: '' }
+      ];
+      appState.jurnal = [
+        {
+          id: 'JRN-OPEN',
+          tanggal: `${today.substring(0, 4)}-01-01`,
+          ref: 'OPENING-BALANCE',
+          keterangan: 'Saldo Awal Kas & Modal Kerja PT Amanah Kreasi Logistik',
+          entries: [
+            { akun: COA.KAS_BANK, debit: 250000000, kredit: 0 },
+            { akun: COA.MODAL_AWAL, debit: 0, kredit: 250000000 }
+          ]
+        }
+      ];
+
+      const b1 = buildBookingRecord({
+        idbooking: `AKL${yy}${mm}0001`,
+        tanggal: today,
+        konsumen: 'PT. DIVERSEY INDONESIA',
+        tipeUnit: 'Wingbox',
+        nopol: 'B 9383 SCS',
+        idInvestor: 'CV Mitra Logistik',
+        idAsset: 'Organik',
+        origin: 'Jabodetabek',
+        destinasi: 'Surabaya',
+        nomorSuratJalan: 'SJ-DIV-842110',
+        namaVendor: '-',
+        driver: 'Slamet Riyadi',
+        sellingPokok: 6200000,
+        buyingUJ: 3850000,
+        skemaInvoice: 'Normal',
+        tglMuat: today,
+        jamMuat: '08:00',
+        status: 'Dalam Perjalanan'
+      });
+
+      const b2 = buildBookingRecord({
+        idbooking: `AKL${yy}${mm}0002`,
+        tanggal: today,
+        konsumen: 'PT. DIVERSEY INDONESIA',
+        tipeUnit: 'CDDL',
+        nopol: 'B 9894 FXX',
+        idInvestor: '-',
+        idAsset: 'VM',
+        origin: 'Jabodetabek',
+        destinasi: 'Malang',
+        nomorSuratJalan: 'SJ-DIV-842109',
+        namaVendor: 'PT Lintas Nusantara (VM)',
+        driver: 'Wahyu Pratama',
+        sellingPokok: 5800000,
+        buyingUJ: 4400000,
+        skemaInvoice: 'Normal',
+        tglMuat: today,
+        jamMuat: '09:30',
+        status: 'Dalam Perjalanan'
+      });
+
+      appState.bookings.push(b1, b2);
+      syncBookingJournals(b1);
+      syncBookingJournals(b2);
+      saveState();
+    }
+
+    // =========================================================================
+    // 6. UI HELPERS, MODALS, MASTER ADMIN & DRIVER PORTAL
+    // =========================================================================
+    function showToast(msg, type = 'success') {
+      const stack = document.getElementById('toastStack');
+      if (!stack) return;
+      const styles = {
+        success: 'bg-emerald-700 text-white border-emerald-600',
+        error: 'bg-rose-700 text-white border-rose-600',
+        warning: 'bg-amber-600 text-white border-amber-500',
+        info: 'bg-espresso-900 text-white border-stone-700'
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto px-4 py-3 rounded-2xl shadow-xl border text-xs font-semibold transition-all duration-300 ${styles[type] || styles.info}`;
+      el.textContent = msg;
+      stack.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 300);
+      }, 3400);
+    }
+
+    function toggleMobileSidebar(open) {
+      const sb = document.getElementById('appSidebar');
+      const bd = document.getElementById('mobileDrawerBackdrop');
+      if (!sb || !bd) return;
+      if (open) {
+        sb.classList.remove('-translate-x-full');
+        bd.classList.remove('hidden');
+      } else {
+        sb.classList.add('-translate-x-full');
+        bd.classList.add('hidden');
+      }
+    }
+
+    function openModal({ title, bodyHtml, footerHtml = '', maxWidth = 'max-w-4xl' }) {
+      const backdrop = document.getElementById('modalBackdrop');
+      const card = document.getElementById('modalCard');
+      if (!backdrop || !card) return;
+      card.className = `bg-white rounded-3xl shadow-2xl border border-stone-200 w-full ${maxWidth} max-h-[92vh] flex flex-col overflow-hidden`;
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalBody').innerHTML = bodyHtml;
+      document.getElementById('modalFooter').innerHTML = footerHtml;
+      backdrop.classList.remove('hidden');
+      backdrop.classList.add('flex');
+      bindAccountingInputs(card);
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function closeModal() {
+      const backdrop = document.getElementById('modalBackdrop');
+      if (!backdrop) return;
+      backdrop.classList.add('hidden');
+      backdrop.classList.remove('flex');
+    }
+
+    function updateNavBadges() {
+      const bEl = document.getElementById('badgeBookingCount');
+      const mEl = document.getElementById('badgeMonitoringCount');
+      const uEl = document.getElementById('badgeUnpaidCount');
+      if (bEl) bEl.textContent = (appState.bookings || []).length;
+      if (mEl) mEl.textContent = (appState.monitoringLogs || []).length;
+      if (uEl) uEl.textContent = (appState.invoices || []).filter(i => i.status !== 'Lunas').length;
+    }
+
+    function renderMasterAdminToolbar() {
+      const container = document.getElementById('masterAdminToolbar');
+      if (!container) return;
+
+      if (!isMasterUnlocked) {
+        container.innerHTML = `
+          <button type="button" onclick="openMasterUnlockModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100 transition cursor-pointer">
+            <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+            <span>Buka Master Admin</span>
+          </button>
+        `;
+      } else {
+        container.innerHTML = `
+          <button type="button" onclick="document.getElementById('excelFileInput').click()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition cursor-pointer">
+            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+            <span>Impor Excel</span>
+          </button>
+          <button type="button" onclick="exportExcelAKL()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100 transition cursor-pointer">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            <span>Ekspor Excel</span>
+          </button>
+          <button type="button" onclick="openFirebaseConfigModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-800 border border-stone-300 hover:bg-stone-200 transition cursor-pointer">
+            <i data-lucide="database" class="w-3.5 h-3.5 text-terracotta-600"></i>
+            <span>Link Firebase</span>
+          </button>
+          <button type="button" onclick="downloadJsonBackup()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-800 border border-stone-300 hover:bg-stone-200 transition cursor-pointer">
+            <i data-lucide="save" class="w-3.5 h-3.5 text-blue-600"></i>
+            <span>Backup</span>
+          </button>
+          <button type="button" onclick="document.getElementById('jsonFileInput').click()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-800 border border-stone-300 hover:bg-stone-200 transition cursor-pointer">
+            <i data-lucide="upload" class="w-3.5 h-3.5 text-emerald-600"></i>
+            <span>Restore</span>
+          </button>
+          <button type="button" onclick="openResetConfirmModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition cursor-pointer">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Reset</span>
+          </button>
+        `;
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function openMasterUnlockModal(onSuccessCb = null) {
+      openModal({
+        title: 'Otorisasi Master Admin',
+        maxWidth: 'max-w-md',
+        bodyHtml: `
+          <form id="masterUnlockForm" onsubmit="submitMasterUnlock(event)" class="space-y-4 text-xs">
+            <p class="text-stone-600">Masukkan password <strong>Master Admin</strong> untuk membuka fitur Impor Excel, Ekspor Excel, Link Firebase, Backup, Restore, dan Reset Database.</p>
+            <div>
+              <label class="block font-semibold text-stone-700 mb-1">Password Master Admin *</label>
+              <input type="password" id="inpMasterUnlockPwd" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:ring-2 focus:ring-terracotta-500 outline-hidden" required autofocus />
+            </div>
+          </form>
+        `,
+        footerHtml: `
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-700">Batal</button>
+          <button type="submit" form="masterUnlockForm" class="px-5 py-2 rounded-xl text-xs font-bold bg-terracotta-600 text-white hover:bg-terracotta-700">Verifikasi &amp; Buka</button>
+        `
+      });
+      window._pendingMasterCallback = typeof onSuccessCb === 'function' ? onSuccessCb : null;
+    }
+
+    function submitMasterUnlock(e) {
+      if (e) e.preventDefault();
+      const pwd = (document.getElementById('inpMasterUnlockPwd')?.value || '').trim();
+      if (pwd !== MASTER_ADMIN_PASSWORD) {
+        showToast('Password Master Admin salah!', 'error');
+        return;
+      }
+      isMasterUnlocked = true;
+      try {
+        sessionStorage.setItem(STORAGE_KEY_MASTER_SESSION, '1');
+      } catch (err) {}
+      closeModal();
+      renderMasterAdminToolbar();
+      showToast('Akses Master Admin aktif.', 'success');
+      if (typeof window._pendingMasterCallback === 'function') {
+        const cb = window._pendingMasterCallback;
+        window._pendingMasterCallback = null;
+        cb();
+      }
+    }
+
+    function openFirebaseConfigModal() {
+      if (!isMasterUnlocked) {
+        openMasterUnlockModal(openFirebaseConfigModal);
+        return;
+      }
+      openModal({
+        title: 'Pengaturan Link Database Firebase',
+        maxWidth: 'max-w-lg',
+        bodyHtml: `
+          <form id="firebaseUrlForm" onsubmit="saveFirebaseEndpoint(event, 'pull')" class="space-y-4 text-xs">
+            <div class="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-blue-900">
+              Endpoint ini tertanam otomatis untuk sinkronisasi real-time antar seluruh perangkat admin dan driver.
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-700 mb-1">URL Firebase Realtime Database (.json)</label>
+              <input type="text" id="inpFirebaseUrl" value="${escapeHtml(activeFirebaseUrl)}" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 font-mono text-xs" required />
+            </div>
+            <div class="flex justify-between items-center">
+              <button type="button" onclick="resetFirebaseUrlToDefault()" class="text-terracotta-700 font-semibold hover:underline">Kembalikan ke URL Default AKL</button>
+            </div>
+          </form>
+        `,
+        footerHtml: `
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-700">Tutup</button>
+          <button type="button" onclick="saveFirebaseEndpoint(null, 'push')" class="px-4 py-2 rounded-xl text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700">Kirim Data Lokal ke Cloud</button>
+          <button type="button" onclick="saveFirebaseEndpoint(null, 'pull')" class="px-4 py-2 rounded-xl text-xs font-bold bg-aklblue-900 text-white hover:bg-aklblue-800">Simpan &amp; Tarik Data Cloud</button>
+        `
+      });
+    }
+
+    function openDriverLoginModal() {
+      logoutToGateway();
+      switchGatewayTab('driver');
+    }
+
+    // =========================================================================
+    // 7. DRIVER SELF-SERVICE PORTAL (CAMERA + GPS WATERMARK)
+    // =========================================================================
+    function stopDriverCameraStream() {
+      if (activeCameraStream) {
+        activeCameraStream.getTracks().forEach(t => t.stop());
+        activeCameraStream = null;
+      }
+    }
+
+    function renderDriverPortalView() {
+      const shell = document.getElementById('driverPortalShell');
+      if (!shell || !driverSession) return;
+
+      const myLogs = (appState.monitoringLogs || []).filter(
+        l => String(l.nopol || '').toUpperCase() === String(driverSession.nopol || '').toUpperCase()
+      );
+
+      shell.innerHTML = `
+        <header class="bg-espresso-900 text-white px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
+          <div>
+            <div class="font-display font-extrabold text-base sm:text-lg">PORTAL MONITORING DRIVER — AKL</div>
+            <div class="text-xs text-emerald-300 font-mono">${escapeHtml(driverSession.nopol)} • SJ: ${escapeHtml(driverSession.nomorSuratJalan)} (${escapeHtml(driverSession.idbooking)})</div>
+          </div>
+          <button type="button" onclick="logoutToGateway()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer">
+            Keluar / Ganti Portal
+          </button>
+        </header>
+
+        <div class="max-w-3xl w-full mx-auto p-4 sm:p-6 space-y-5 flex-1">
+          <div class="bg-white p-5 rounded-3xl border border-stone-200 shadow-xs space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
+              <div>
+                <div class="font-bold text-espresso-900 text-sm">${escapeHtml(driverSession.konsumen)}</div>
+                <div class="text-stone-500">Rute: <strong>${escapeHtml(driverSession.origin)} &rarr; ${escapeHtml(driverSession.destinasi)}</strong></div>
+              </div>
+              <div class="text-right">
+                <div class="font-semibold text-stone-800">${escapeHtml(driverSession.driverName)}</div>
+                <div class="font-mono text-emerald-700">${escapeHtml(driverSession.driverHp)}</div>
+              </div>
+            </div>
+
+            <!-- GPS Location Strip -->
+            <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="font-bold text-emerald-900">Lokasi GPS &amp; Waktu Otomatis</div>
+                <div id="driverGpsText" class="text-emerald-800 mt-0.5">${escapeHtml(latestGpsLocationText || 'Mendeteksi lokasi GPS perangkat...')}</div>
+              </div>
+              <button type="button" onclick="refreshDriverGPS()" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold text-[11px] cursor-pointer">
+                Perbarui GPS
+              </button>
+            </div>
+
+            <!-- Direct Camera Controls -->
+            <div class="space-y-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <input type="file" id="driverNativeCamInput" accept="image/*" capture="environment" class="hidden" onchange="handleDriverFileCapture(event)" />
+                <button type="button" onclick="document.getElementById('driverNativeCamInput').click()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-2 cursor-pointer">
+                  <i data-lucide="camera" class="w-4 h-4"></i>
+                  <span>Ambil Foto Kamera HP (Auto Watermark)</span>
+                </button>
+                <button type="button" onclick="startLiveWebRtcCamera()" class="px-4 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-900 text-white font-semibold flex items-center gap-2 cursor-pointer">
+                  <i data-lucide="video" class="w-4 h-4"></i>
+                  <span>Kamera Live Browser</span>
+                </button>
+              </div>
+
+              <div id="liveVideoBox" class="hidden space-y-2">
+                <video id="driverLiveVideo" autoplay playsinline class="w-full max-h-72 rounded-2xl bg-black object-cover"></video>
+                <button type="button" onclick="snapWebRtcPhoto()" class="w-full py-2.5 rounded-xl bg-terracotta-600 text-white font-bold cursor-pointer">
+                  Jepret Foto Sekarang
+                </button>
+              </div>
+
+              <div id="driverWatermarkedPreviewWrap" class="${pendingDriverPhotoDataUrl ? '' : 'hidden'} space-y-2">
+                <img id="driverWatermarkedImg" src="${pendingDriverPhotoDataUrl}" alt="Hasil Foto Watermark" class="w-full max-h-80 object-contain rounded-2xl border border-stone-300 bg-stone-950" />
+                <div class="text-[11px] text-emerald-700 font-semibold">Foto ter-watermark siap dikirim (${pendingDriverPhotoSizeKB} KB).</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block font-semibold text-stone-700 mb-1">Status Perjalanan *</label>
+                <select id="drvStatusTrip" class="w-full px-3 py-2.5 rounded-xl border border-stone-300 bg-white font-semibold">
+                  <option value="Proses Muat">Proses Muat</option>
+                  <option value="Dalam Perjalanan" selected>Dalam Perjalanan</option>
+                  <option value="Tiba di Tujuan / Bongkar">Tiba di Tujuan / Bongkar</option>
+                  <option value="Sudah Bongkar">Sudah Bongkar</option>
+                </select>
+              </div>
+              <div>
+                <label class="block font-semibold text-stone-700 mb-1">Keterangan / Nama Lokasi Terkini *</label>
+                <input type="text" id="drvLocationManual" value="${escapeHtml(latestGpsLocationText)}" placeholder="Contoh: Rest Area KM 102 Tol Cipali" class="w-full px-3 py-2.5 rounded-xl border border-stone-300" required />
+              </div>
+            </div>
+
+            <button type="button" onclick="submitDriverMonitoringReport()" class="w-full py-3 rounded-xl bg-aklblue-900 hover:bg-aklblue-800 text-white font-bold text-sm shadow-md cursor-pointer">
+              Kirim Laporan Monitoring ke Kantor
+            </button>
+          </div>
+
+          <!-- Driver History List -->
+          <div class="bg-white p-5 rounded-3xl border border-stone-200 shadow-xs space-y-3 text-xs">
+            <h4 class="font-display font-bold text-espresso-900 text-sm">Riwayat Laporan Unit ${escapeHtml(driverSession.nopol)} (${myLogs.length})</h4>
+            ${myLogs.length === 0 ? '<p class="text-stone-400">Belum ada laporan perjalanan terkirim untuk unit ini.</p>' : myLogs.map(m => `
+              <div class="p-3 rounded-2xl border border-stone-200 flex items-center gap-3">
+                ${m.photoDataUrl ? `<img src="${m.photoDataUrl}" class="w-16 h-16 rounded-xl object-cover border border-stone-200 shrink-0" />` : ''}
+                <div class="min-w-0 flex-1">
+                  <div class="font-bold text-espresso-900">${escapeHtml(m.statusTrip)} — ${escapeHtml(m.tanggal)} ${escapeHtml(m.jam)}</div>
+                  <div class="text-stone-600 truncate">${escapeHtml(m.lokasi)}</div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+      if (window.lucide) lucide.createIcons();
+      if (!latestGpsLocationText) refreshDriverGPS();
+    }
+
+    function refreshDriverGPS() {
+      const gpsTextEl = document.getElementById('driverGpsText');
+      if (!navigator.geolocation) {
+        latestGpsLocationText = 'GPS tidak didukung browser';
+        if (gpsTextEl) gpsTextEl.textContent = latestGpsLocationText;
+        return;
+      }
+      if (gpsTextEl) gpsTextEl.textContent = 'Mengambil titik koordinat GPS...';
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const lat = pos.coords.latitude.toFixed(6);
+          const lng = pos.coords.longitude.toFixed(6);
+          latestGpsCoords = `${lat}, ${lng}`;
+          latestGpsLocationText = `GPS (${lat}, ${lng})`;
+          try {
+            const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+            if (resp.ok) {
+              const geo = await resp.json();
+              if (geo && geo.display_name) {
+                latestGpsLocationText = `${geo.display_name.split(',').slice(0, 3).join(', ')} (${lat}, ${lng})`;
+              }
+            }
+          } catch (e) {}
+          const el = document.getElementById('driverGpsText');
+          const inp = document.getElementById('drvLocationManual');
+          if (el) el.textContent = latestGpsLocationText;
+          if (inp && !inp.value.trim()) inp.value = latestGpsLocationText;
+        },
+        () => {
+          latestGpsLocationText = 'Izin lokasi GPS belum aktif (isi lokasi manual)';
+          const el = document.getElementById('driverGpsText');
+          if (el) el.textContent = latestGpsLocationText;
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+
+    async function startLiveWebRtcCamera() {
+      const box = document.getElementById('liveVideoBox');
+      const video = document.getElementById('driverLiveVideo');
+      if (!box || !video || !navigator.mediaDevices) {
+        showToast('Kamera live tidak tersedia, gunakan tombol Kamera HP.', 'warning');
+        return;
+      }
+      try {
+        stopDriverCameraStream();
+        activeCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        video.srcObject = activeCameraStream;
+        box.classList.remove('hidden');
+      } catch (err) {
+        showToast('Gagal membuka kamera live: ' + err.message, 'error');
+      }
+    }
+
+    function snapWebRtcPhoto() {
+      const video = document.getElementById('driverLiveVideo');
+      if (!video) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      applyWatermarkToCanvas(canvas);
+      stopDriverCameraStream();
+      const box = document.getElementById('liveVideoBox');
+      if (box) box.classList.add('hidden');
+    }
+
+    function handleDriverFileCapture(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 720;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) { h = Math.round((h * maxDim) / w); w = maxDim; }
+            else { w = Math.round((w * maxDim) / h); h = maxDim; }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          applyWatermarkToCanvas(canvas);
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function applyWatermarkToCanvas(canvas) {
+      const ctx = canvas.getContext('2d');
+      const now = new Date();
+      const tsStr = `${Formatters.formatDateDDMMYY(getTodayISO())} ${formatSyncClockHHMM(now)} WIB`;
+      const locStr = (document.getElementById('drvLocationManual')?.value || latestGpsLocationText || 'Lokasi Terkini').slice(0, 68);
+      const unitStr = driverSession ? `${driverSession.nopol} | SJ: ${driverSession.nomorSuratJalan}` : 'PT AMANAH KREASI LOGISTIK';
+
+      const barH = Math.max(54, Math.round(canvas.height * 0.14));
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.fillRect(0, canvas.height - barH, canvas.width, barH);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `bold ${Math.max(12, Math.round(barH * 0.24))}px sans-serif`;
+      ctx.fillText(`PT AMANAH KREASI LOGISTIK • ${unitStr}`, 12, canvas.height - barH + Math.round(barH * 0.34));
+      ctx.fillStyle = '#FDBA74';
+      ctx.fillText(`Waktu: ${tsStr}`, 12, canvas.height - barH + Math.round(barH * 0.64));
+      ctx.fillStyle = '#E2E8F0';
+      ctx.fillText(`Lokasi: ${locStr}`, 12, canvas.height - barH + Math.round(barH * 0.92));
+
+      pendingDriverPhotoDataUrl = canvas.toDataURL('image/jpeg', 0.68);
+      pendingDriverPhotoSizeKB = Math.max(1, Math.round((pendingDriverPhotoDataUrl.length * 3) / 4 / 1024));
+
+      const wrap = document.getElementById('driverWatermarkedPreviewWrap');
+      const imgEl = document.getElementById('driverWatermarkedImg');
+      if (imgEl) imgEl.src = pendingDriverPhotoDataUrl;
+      if (wrap) wrap.classList.remove('hidden');
+      showToast('Foto berhasil diberi watermark timestamp & lokasi!', 'success');
+    }
+
+    function submitDriverMonitoringReport() {
+      if (!driverSession) return;
+      const statusTrip = document.getElementById('drvStatusTrip')?.value || 'Dalam Perjalanan';
+      const lokasi = (document.getElementById('drvLocationManual')?.value || latestGpsLocationText || '').trim();
+      if (!lokasi) {
+        showToast('Isi lokasi terkini terlebih dahulu.', 'warning');
+        return;
+      }
+      if (!pendingDriverPhotoDataUrl) {
+        showToast('Ambil foto bukti terlebih dahulu sebelum mengirim laporan.', 'warning');
+        return;
+      }
+
+      const now = new Date();
+      const todayIso = getTodayISO();
+      const jamStr = formatSyncClockHHMM(now);
+
+      appState.monitoringLogs.unshift({
+        id: generateUID('MON'),
+        bookingId: driverSession.bookingId,
+        idbooking: driverSession.idbooking,
+        nopol: driverSession.nopol,
+        nomorSuratJalan: driverSession.nomorSuratJalan,
+        konsumen: driverSession.konsumen,
+        driverName: driverSession.driverName,
+        driverHp: driverSession.driverHp,
+        tanggal: todayIso,
+        jam: jamStr,
+        lokasi,
+        koordinat: latestGpsCoords || '-',
+        statusTrip,
+        photoDataUrl: pendingDriverPhotoDataUrl,
+        createdAt: Date.now()
+      });
+
+      const linkedBkg = (appState.bookings || []).find(b => b.id === driverSession.bookingId);
+      if (linkedBkg) {
+        linkedBkg.status = statusTrip;
+        if (statusTrip === 'Sudah Bongkar' && !linkedBkg.tglBongkar) {
+          linkedBkg.tglBongkar = todayIso;
+          linkedBkg.jamBongkar = jamStr;
+          linkedBkg.slaAktual = calculateSLA(linkedBkg.tglMuat, linkedBkg.jamMuat, linkedBkg.tglBongkar, linkedBkg.jamBongkar);
+        }
+      }
+
+      pendingDriverPhotoDataUrl = '';
+      pendingDriverPhotoSizeKB = 0;
+      saveState();
+      renderDriverPortalView();
+      showToast('Laporan perjalanan berhasil dikirim & tersinkron ke kantor!', 'success');
+    }
+
+    // =========================================================================
+    // 8. ROUTER & PAGE VIEWS (ERP KERTAS KERJA)
+    // =========================================================================
+    const ROUTE_META = {
+      'dashboard': ['Dashboard Eksekutif', 'Monitoring performa order, piutang, hutang VM & profitabilitas AKL'],
+      'booking': ['Booking Order (Kertas Kerja)', 'Input order Organik & VM, skema Normal vs Cash to Cash'],
+      'monitoring': ['Monitoring Perjalanan Armada', 'Pantauan foto GPS & status perjalanan real-time dari driver'],
+      'invoice': ['Multi-Invoice & Cetak PDF', 'Gabungkan booking ke invoice resmi & kelola pelunasan'],
+      'biaya-order': ['Biaya Order & Hutang Mitra (VM)', 'Pemisahan hutang vendor VM dan uang jalan armada organik'],
+      'biaya-operasional': ['Biaya Operasional Kantor', 'Pencatatan pengeluaran harian & insidental'],
+      'biaya-rutin': ['Biaya Rutin Bulanan', 'Posting otomatis sewa kantor, internet & utilitas tetap'],
+      'rental-armada': ['Rental Armada Bulanan', 'Master armada sewa bulanan & adjustment beban ke jurnal'],
+      'karyawan': ['Data Karyawan & Penggajian', 'Kontrak karyawan, kenaikan gaji & posting penggajian'],
+      'aktiva': ['Daftar Aktiva Tetap', 'Inventaris aset tetap & penyusutan garis lurus'],
+      'jurnal': ['Jurnal Umum Otomatis', 'Buku harian double-entry terintegrasi semua modul'],
+      'laporan': ['Laporan Keuangan Terpadu', 'Laporan Laba-Rugi, Arus Kas & Neraca']
+    };
+
+    function navigate(route) {
+      currentPage = ROUTE_META[route] ? route : 'dashboard';
+      const [title, sub] = ROUTE_META[currentPage];
+      const hTitle = document.getElementById('headerTitle');
+      const hSub = document.getElementById('headerSubtitle');
+      if (hTitle) hTitle.textContent = title;
+      if (hSub) hSub.textContent = sub;
+
+      document.querySelectorAll('.nav-link').forEach(btn => {
+        const active = btn.getAttribute('data-route') === currentPage;
+        btn.className = active
+          ? 'nav-link w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-bold transition-all text-left bg-terracotta-600 text-white shadow-md'
+          : 'nav-link w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-semibold transition-all text-left text-stone-300 hover:bg-stone-800 hover:text-white';
+      });
+
+      toggleMobileSidebar(false);
+      renderCurrentPage();
+    }
+
+    function renderCurrentPage() {
+      const container = document.getElementById('pageContainer');
+      if (!container) return;
+
+      switch (currentPage) {
+        case 'dashboard':
+          container.innerHTML = renderDashboardView();
+          initDashboardCharts();
+          break;
+        case 'booking':
+          container.innerHTML = renderBookingView();
+          break;
+        case 'monitoring':
+          container.innerHTML = renderMonitoringView();
+          break;
+        case 'invoice':
+          container.innerHTML = renderInvoiceView();
+          break;
+        case 'biaya-order':
+          container.innerHTML = renderBiayaOrderView();
+          break;
+        case 'biaya-operasional':
+          container.innerHTML = renderBiayaOperasionalView();
+          break;
+        case 'biaya-rutin':
+          container.innerHTML = renderBiayaRutinView();
+          break;
+        case 'rental-armada':
+          container.innerHTML = renderRentalArmadaView();
+          break;
+        case 'karyawan':
+          container.innerHTML = renderKaryawanView();
+          break;
+        case 'aktiva':
+          container.innerHTML = renderAktivaView();
+          break;
+        case 'jurnal':
+          container.innerHTML = renderJurnalView();
+          break;
+        case 'laporan':
+          container.innerHTML = renderLaporanView();
+          break;
+      }
+      bindAccountingInputs(container);
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function matchesPeriod(iso) {
+      if (!iso) return filterYear === 'ALL' && filterMonth === 'ALL';
+      if (filterYear !== 'ALL' && !String(iso).startsWith(filterYear)) return false;
+      if (filterMonth !== 'ALL' && String(iso).substring(5, 7) !== filterMonth) return false;
+      return true;
+    }
+
+    function renderPeriodFilterHtml(extraHtml = '') {
+      const years = Array.from(new Set(['2026', '2025', ...(appState.bookings || []).map(b => String(b.tanggal || '').substring(0, 4)).filter(Boolean)])).sort().reverse();
+      const months = [
+        ['01', 'Januari'], ['02', 'Februari'], ['03', 'Maret'], ['04', 'April'],
+        ['05', 'Mei'], ['06', 'Juni'], ['07', 'Juli'], ['08', 'Agustus'],
+        ['09', 'September'], ['10', 'Oktober'], ['11', 'November'], ['12', 'Desember']
+      ];
+      return `
+        <div class="bg-white p-4 rounded-2xl border border-stone-200/80 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-xs font-bold text-stone-600">Periode:</span>
+            <select onchange="filterYear=this.value; renderCurrentPage();" class="px-3 py-2 rounded-xl border border-stone-200 bg-ivory-50 text-xs font-semibold">
+              <option value="ALL" ${filterYear === 'ALL' ? 'selected' : ''}>Semua Tahun</option>
+              ${years.map(y => `<option value="${y}" ${filterYear === y ? 'selected' : ''}>Tahun ${y}</option>`).join('')}
+            </select>
+            <select onchange="filterMonth=this.value; renderCurrentPage();" class="px-3 py-2 rounded-xl border border-stone-200 bg-ivory-50 text-xs font-semibold">
+              <option value="ALL" ${filterMonth === 'ALL' ? 'selected' : ''}>Semua Bulan</option>
+              ${months.map(([v, l]) => `<option value="${v}" ${filterMonth === v ? 'selected' : ''}>${l}</option>`).join('')}
+            </select>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">${extraHtml}</div>
+        </div>
+      `;
+    }
+
+    function renderDashboardView() {
+      const bookings = (appState.bookings || []).filter(b => matchesPeriod(b.tanggal));
+      const journals = (appState.jurnal || []).filter(j => matchesPeriod(j.tanggal));
+
+      const jumlahOrder = bookings.length;
+      const revenue = bookings.reduce((s, b) => s + parseNumber(b.totalSelling), 0);
+      const hppBooking = bookings.reduce((s, b) => s + parseNumber(b.totalBuying), 0);
+
+      let bebanSewaArmada = 0, bebanGaji = 0, bebanOps = 0, bebanSewaKantor = 0, bebanSusut = 0, bebanLain = 0;
+      journals.forEach(j => {
+        (j.entries || []).forEach(e => {
+          const d = parseNumber(e.debit) - parseNumber(e.kredit);
+          if (e.akun === COA.BEBAN_SEWA_ARMADA) bebanSewaArmada += d;
+          if (e.akun === COA.BEBAN_GAJI) bebanGaji += d;
+          if (e.akun === COA.BEBAN_OPERASIONAL) bebanOps += d;
+          if (e.akun === COA.BEBAN_SEWA_KANTOR) bebanSewaKantor += d;
+          if (e.akun === COA.BEBAN_PENYUSUTAN) bebanSusut += d;
+          if (e.akun === COA.BEBAN_LAIN) bebanLain += d;
+        });
+      });
+
+      const totalHPP = hppBooking + bebanSewaArmada;
+      const grossProfit = revenue - totalHPP;
+      const totalOpex = bebanGaji + bebanOps + bebanSewaKantor + bebanSusut + bebanLain;
+      const netProfit = grossProfit - totalOpex;
+
+      const piutangPelanggan = (appState.invoices || []).filter(i => i.status !== 'Lunas').reduce((s, i) => s + parseNumber(i.totalTagihan), 0);
+      const utangVendorVM = (appState.bookings || []).filter(b => b.idAsset === 'VM' && !b.vmPaidDate).reduce((s, b) => s + parseNumber(b.totalBuying), 0);
+      const belumInvoiceList = (appState.bookings || []).filter(b => b.skemaInvoice !== 'Cash to Cash' && (!b.noInvoice || b.noInvoice === '-'));
+      const totalBelumInvoice = belumInvoiceList.reduce((s, b) => s + parseNumber(b.totalSelling), 0);
+
+      return `
+        ${renderPeriodFilterHtml(`
+          <button onclick="openBookingModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-terracotta-600 text-white hover:bg-terracotta-700 cursor-pointer">+ Booking Baru</button>
+        `)}
+
+        <!-- 6 Main KPI Cards in 2 Rows x 3 Columns (Full Readable Nominals) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div class="bg-white p-5 rounded-2xl border border-stone-200/80 shadow-2xs">
+            <div class="text-xs font-semibold text-stone-500">Jumlah Order</div>
+            <div class="font-display font-extrabold text-2xl text-espresso-900 mt-1.5 tabular-nums">${formatNumber(jumlahOrder)} <span class="text-xs font-normal text-stone-400">Trip</span></div>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-stone-200/80 shadow-2xs">
+            <div class="text-xs font-semibold text-stone-500">Total Revenue (Selling)</div>
+            <div class="font-display font-extrabold text-xl sm:text-2xl text-espresso-900 mt-1.5 tabular-nums">${formatRupiah(revenue)}</div>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-stone-200/80 shadow-2xs">
+            <div class="text-xs font-semibold text-stone-500">HPP (UJ, VM &amp; Sewa Armada)</div>
+            <div class="font-display font-extrabold text-xl sm:text-2xl text-amber-800 mt-1.5 tabular-nums">${formatRupiah(totalHPP)}</div>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-stone-200/80 shadow-2xs">
+            <div class="text-xs font-semibold text-stone-500">Gross Profit (Laba Kotor)</div>
+            <div class="font-display font-extrabold text-xl sm:text-2xl text-emerald-700 mt-1.5 tabular-nums">${formatRupiah(grossProfit)}</div>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-stone-200/80 shadow-2xs">
+            <div class="text-xs font-semibold text-stone-500">Beban Operasional &amp; Overhead</div>
+            <div class="font-display font-extrabold text-xl sm:text-2xl text-rose-700 mt-1.5 tabular-nums">${formatRupiah(totalOpex)}</div>
+          </div>
+          <div class="bg-espresso-900 text-white p-5 rounded-2xl shadow-md">
+            <div class="text-xs font-semibold text-stone-300">Net Profit (Laba Bersih)</div>
+            <div class="font-display font-extrabold text-xl sm:text-2xl ${netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'} mt-1.5 tabular-nums">${formatRupiah(netProfit)}</div>
+          </div>
+        </div>
+
+        <!-- Piutang Pelanggan, Utang Mitra VM & Booking Belum Invoice -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div onclick="navigate('invoice')" class="bg-white p-5 rounded-2xl border border-amber-200 hover:border-amber-400 transition cursor-pointer">
+            <div class="text-xs font-bold text-amber-800">Piutang Pelanggan (Belum Lunas)</div>
+            <div class="font-display font-extrabold text-xl text-espresso-900 mt-1 tabular-nums">${formatRupiah(piutangPelanggan)}</div>
+            <div class="text-[11px] text-stone-500 mt-1">Klik untuk kelola pelunasan invoice &rarr;</div>
+          </div>
+          <div onclick="biayaOrderTab='VM'; navigate('biaya-order');" class="bg-white p-5 rounded-2xl border border-rose-200 hover:border-rose-400 transition cursor-pointer">
+            <div class="text-xs font-bold text-rose-800">Utang dengan Mitra / Vendor (VM)</div>
+            <div class="font-display font-extrabold text-xl text-espresso-900 mt-1 tabular-nums">${formatRupiah(utangVendorVM)}</div>
+            <div class="text-[11px] text-stone-500 mt-1">Klik untuk pelunasan hutang vendor &rarr;</div>
+          </div>
+          <div onclick="bookingInvFilter='UNBILLED'; navigate('booking');" class="bg-white p-5 rounded-2xl border border-blue-200 hover:border-blue-400 transition cursor-pointer">
+            <div class="text-xs font-bold text-aklblue-900">Booking Belum Jadi Invoice (${belumInvoiceList.length} Order)</div>
+            <div class="font-display font-extrabold text-xl text-espresso-900 mt-1 tabular-nums">${formatRupiah(totalBelumInvoice)}</div>
+            <div class="text-[11px] text-stone-500 mt-1">Klik untuk lihat antrean penagihan &rarr;</div>
+          </div>
+        </div>
+
+        <!-- Pie Charts -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-white p-5 rounded-2xl border border-stone-200/80">
+            <h4 class="font-display font-bold text-espresso-900 text-sm mb-3">Total Booking per Customer (Klik Slice untuk Detail)</h4>
+            <div class="h-64"><canvas id="canvasPieCustomer"></canvas></div>
+          </div>
+          <div class="bg-white p-5 rounded-2xl border border-stone-200/80">
+            <h4 class="font-display font-bold text-espresso-900 text-sm mb-3">Total Booking per Wilayah Destinasi (Klik Slice untuk Detail)</h4>
+            <div class="h-64"><canvas id="canvasPieDestinasi"></canvas></div>
+          </div>
+        </div>
+
+        <div id="dashDrilldownBox" class="hidden bg-white p-5 rounded-2xl border-2 border-terracotta-500 shadow-lg space-y-3"></div>
+      `;
+    }
+
+    function initDashboardCharts() {
+      if (typeof Chart === 'undefined') return;
+      const bookings = (appState.bookings || []).filter(b => matchesPeriod(b.tanggal));
+      const custMap = {}, destMap = {};
+      bookings.forEach(b => {
+        const c = b.konsumen || 'Lainnya';
+        const d = b.destinasi || 'Lainnya';
+        custMap[c] = (custMap[c] || 0) + 1;
+        destMap[d] = (destMap[d] || 0) + 1;
+      });
+      const colors = ['#EA580C', '#0F2557', '#0D9488', '#D97706', '#4F46E5', '#059669', '#DC2626'];
+
+      if (chartCustomer) chartCustomer.destroy();
+      if (chartDestinasi) chartDestinasi.destroy();
+
+      const c1 = document.getElementById('canvasPieCustomer');
+      const cLabels = Object.keys(custMap);
+      if (c1) {
+        chartCustomer = new Chart(c1, {
+          type: 'pie',
+          data: { labels: cLabels.length ? cLabels : ['Kosong'], datasets: [{ data: cLabels.length ? Object.values(custMap) : [1], backgroundColor: colors }] },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (!els.length || !cLabels.length) return;
+              showDashboardDrilldown('Customer', cLabels[els[0].index]);
+            }
+          }
+        });
+      }
+
+      const c2 = document.getElementById('canvasPieDestinasi');
+      const dLabels = Object.keys(destMap);
+      if (c2) {
+        chartDestinasi = new Chart(c2, {
+          type: 'pie',
+          data: { labels: dLabels.length ? dLabels : ['Kosong'], datasets: [{ data: dLabels.length ? Object.values(destMap) : [1], backgroundColor: [...colors].reverse() }] },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            onClick: (_, els) => {
+              if (!els.length || !dLabels.length) return;
+              showDashboardDrilldown('Destinasi', dLabels[els[0].index]);
+            }
+          }
+        });
+      }
+    }
+
+    function showDashboardDrilldown(type, val) {
+      const list = (appState.bookings || []).filter(b => matchesPeriod(b.tanggal) && (type === 'Customer' ? b.konsumen === val : b.destinasi === val));
+      const box = document.getElementById('dashDrilldownBox');
+      if (!box) return;
+      box.innerHTML = `
+        <div class="flex items-center justify-between">
+          <div class="font-display font-bold text-sm text-espresso-900">Detail Order ${type}: ${escapeHtml(val)} (${list.length} Trip)</div>
+          <button onclick="document.getElementById('dashDrilldownBox').classList.add('hidden')" class="text-xs font-bold text-rose-600">Tutup</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-ivory-100"><tr><th class="p-2">ID</th><th class="p-2">Tanggal</th><th class="p-2">Customer</th><th class="p-2">Rute</th><th class="p-2 text-right">Selling</th><th class="p-2 text-right">Margin</th></tr></thead>
+            <tbody class="divide-y divide-stone-100">
+              ${list.map(b => `<tr><td class="p-2 font-mono font-bold">${escapeHtml(b.idbooking)}</td><td class="p-2">${formatDateDisplay(b.tanggal)}</td><td class="p-2">${escapeHtml(b.konsumen)}</td><td class="p-2">${escapeHtml(b.origin)} &rarr; ${escapeHtml(b.destinasi)}</td><td class="p-2 acc-num">${formatRupiah(b.totalSelling)}</td><td class="p-2 acc-num font-bold text-emerald-700">${formatRupiah(b.margin)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+      box.classList.remove('hidden');
+    }
+
+    // =========================================================================
+    // 9. BOOKING ORDER VIEW & MODAL (NORMAL VS CASH TO CASH)
+    // =========================================================================
+    function renderBookingView() {
+      const q = bookingSearch.toLowerCase();
+      const list = (appState.bookings || []).filter(b => {
+        if (!matchesPeriod(b.tanggal)) return false;
+        if (bookingAssetFilter !== 'ALL' && b.idAsset !== bookingAssetFilter) return false;
+        if (bookingInvFilter === 'UNBILLED' && (b.skemaInvoice === 'Cash to Cash' || (b.noInvoice && b.noInvoice !== '-'))) return false;
+        if (!q) return true;
+        return [b.idbooking, b.konsumen, b.nopol, b.origin, b.destinasi, b.nomorSuratJalan, b.noInvoice].some(v => String(v || '').toLowerCase().includes(q));
+      });
+
+      return `
+        ${renderPeriodFilterHtml(`
+          <button onclick="openBookingModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-terracotta-600 text-white hover:bg-terracotta-700 cursor-pointer">+ Input Booking Baru</button>
+        `)}
+
+        <div class="bg-white p-4 rounded-2xl border border-stone-200/80 flex flex-wrap items-center gap-3 text-xs">
+          <input type="text" value="${escapeHtml(bookingSearch)}" oninput="bookingSearch=this.value; renderCurrentPage();" placeholder="Cari ID Booking, Konsumen, Nopol, Rute, SJ, Invoice..." class="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-stone-200" />
+          <select onchange="bookingAssetFilter=this.value; renderCurrentPage();" class="px-3 py-2 rounded-xl border border-stone-200 bg-ivory-50 font-semibold">
+            <option value="ALL" ${bookingAssetFilter === 'ALL' ? 'selected' : ''}>Semua Unit (Organik &amp; VM)</option>
+            <option value="Organik" ${bookingAssetFilter === 'Organik' ? 'selected' : ''}>Organik</option>
+            <option value="VM" ${bookingAssetFilter === 'VM' ? 'selected' : ''}>VM (Vendor)</option>
+          </select>
+          <select onchange="bookingInvFilter=this.value; renderCurrentPage();" class="px-3 py-2 rounded-xl border border-stone-200 bg-ivory-50 font-semibold">
+            <option value="ALL" ${bookingInvFilter === 'ALL' ? 'selected' : ''}>Semua Status Tagihan</option>
+            <option value="UNBILLED" ${bookingInvFilter === 'UNBILLED' ? 'selected' : ''}>Belum Jadi Invoice</option>
+          </select>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-stone-200/80 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-ivory-100 text-stone-700 border-b border-stone-200 font-bold">
+                <tr>
+                  <th class="p-3">ID Booking</th>
+                  <th class="p-3">Tanggal</th>
+                  <th class="p-3">Konsumen</th>
+                  <th class="p-3">Unit / Nopol</th>
+                  <th class="p-3">Rute &amp; SJ</th>
+                  <th class="p-3 text-right">Selling</th>
+                  <th class="p-3 text-right">Buying / UJ</th>
+                  <th class="p-3 text-right">Margin</th>
+                  <th class="p-3">Skema &amp; Invoice</th>
+                  <th class="p-3 text-center">Aksi</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-stone-100">
+                ${list.length === 0 ? '<tr><td colspan="10" class="p-8 text-center text-stone-400">Tidak ada data booking.</td></tr>' : list.map(b => `
+                  <tr class="hover:bg-ivory-50">
+                    <td class="p-3 font-mono font-bold text-aklblue-900 whitespace-nowrap">${escapeHtml(b.idbooking)}</td>
+                    <td class="p-3 whitespace-nowrap">${formatDateDisplay(b.tanggal)}</td>
+                    <td class="p-3 font-semibold">${escapeHtml(b.konsumen)}</td>
+                    <td class="p-3">
+                      <span class="px-2 py-0.5 rounded text-[10px] font-bold ${b.idAsset === 'VM' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}">${b.idAsset}</span>
+                      <span class="font-bold ml-1">${escapeHtml(b.nopol)}</span>
+                      <div class="text-[11px] text-stone-500">${escapeHtml(b.tipeUnit)}</div>
+                    </td>
+                    <td class="p-3">
+                      <div>${escapeHtml(b.origin)} &rarr; ${escapeHtml(b.destinasi)}</div>
+                      <div class="text-[11px] text-stone-400">SJ: ${escapeHtml(b.nomorSuratJalan || '-')}</div>
+                    </td>
+                    <td class="p-3 acc-num font-semibold">${formatRupiah(b.totalSelling)}</td>
+                    <td class="p-3 acc-num">${formatRupiah(b.totalBuying)}</td>
+                    <td class="p-3 acc-num font-bold ${b.margin >= 0 ? 'text-emerald-700' : 'text-rose-600'}">${formatRupiah(b.margin)}</td>
+                    <td class="p-3 whitespace-nowrap">
+                      <div class="font-semibold">${escapeHtml(b.noInvoice || 'Belum Invoice')}</div>
+                      <div class="text-[10px] text-stone-500">${b.skemaInvoice} ${b.tglBayar ? '• Lunas ' + formatDateDisplay(b.tglBayar) : ''}</div>
+                    </td>
+                    <td class="p-3 text-center whitespace-nowrap">
+                      <button onclick="openBookingModal('${b.id}')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 text-blue-700 font-semibold mr-1 cursor-pointer">Edit</button>
+                      <button onclick="deleteBookingRecord('${b.id}')" class="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 font-semibold cursor-pointer">Hapus</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function openBookingModal(id = null) {
+      const b = id ? (appState.bookings || []).find(x => x.id === id) : null;
+      const tgl = b ? b.tanggal : getTodayISO();
+      const idBkg = b ? b.idbooking : generateBookingID(tgl);
+      const isCash = b?.skemaInvoice === 'Cash to Cash';
+
+      openModal({
+        title: b ? `Edit Booking — ${b.idbooking}` : 'Input Booking Order Baru',
+        bodyHtml: `
+          <form id="frmBooking" onsubmit="saveBookingModal(event)" class="space-y-4 text-xs">
+            <input type="hidden" name="id" value="${b ? b.id : ''}" />
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="block font-semibold mb-1">ID Booking</label>
+                <input type="text" name="idbooking" value="${escapeHtml(idBkg)}" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono font-bold" required />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Tanggal Order *</label>
+                <input type="date" name="tanggal" value="${tgl}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Konsumen / Customer *</label>
+                <input type="text" name="konsumen" value="${escapeHtml(b?.konsumen || '')}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div>
+                <label class="block font-semibold mb-1">Sumber Unit *</label>
+                <select name="idAsset" onchange="toggleBookingAssetFields(this.value)" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white font-semibold">
+                  <option value="Organik" ${(!b || b.idAsset === 'Organik') ? 'selected' : ''}>Organik</option>
+                  <option value="VM" ${b?.idAsset === 'VM' ? 'selected' : ''}>VM (Vendor)</option>
+                </select>
+              </div>
+              <div id="wrapNamaVendor" class="${b?.idAsset === 'VM' ? '' : 'hidden'}">
+                <label class="block font-semibold mb-1">Nama Vendor (VM)</label>
+                <input type="text" name="namaVendor" value="${escapeHtml(b?.namaVendor === '-' ? '' : (b?.namaVendor || ''))}" class="w-full px-3 py-2 rounded-xl border border-stone-300" />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Tipe Unit *</label>
+                <input type="text" name="tipeUnit" value="${escapeHtml(b?.tipeUnit || '')}" placeholder="CDDL / Wingbox" class="w-full px-3 py-2 rounded-xl border border-stone-300" required />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Nopol *</label>
+                <input type="text" name="nopol" value="${escapeHtml(b?.nopol || '')}" class="w-full px-3 py-2 rounded-xl border border-stone-300 uppercase" required />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div>
+                <label class="block font-semibold mb-1">Origin *</label>
+                <input type="text" name="origin" value="${escapeHtml(b?.origin || '')}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Destinasi *</label>
+                <input type="text" name="destinasi" value="${escapeHtml(b?.destinasi || '')}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Nomor Surat Jalan</label>
+                <input type="text" name="nomorSuratJalan" value="${escapeHtml(b?.nomorSuratJalan || '')}" class="w-full px-3 py-2 rounded-xl border border-stone-300 uppercase" />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">Nama Driver</label>
+                <input type="text" name="driver" value="${escapeHtml(b?.driver || '')}" class="w-full px-3 py-2 rounded-xl border border-stone-300" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-2xl bg-ivory-50 border border-stone-200">
+              <div class="space-y-2">
+                <div class="font-bold text-emerald-800">Tarif Selling (Pendapatan)</div>
+                <input type="text" name="sellingPokok" value="${formatNumber(b?.sellingPokok || 0)}" oninput="syncCashToCashDefaultAmount()" placeholder="Selling Pokok" class="acc-input w-full px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                <div class="grid grid-cols-2 gap-2">
+                  <input type="text" name="multidropSelling" value="${formatNumber(b?.multidropSelling || 0)}" oninput="syncCashToCashDefaultAmount()" placeholder="Multidrop" class="acc-input px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                  <input type="text" name="helperSelling" value="${formatNumber(b?.helperSelling || 0)}" oninput="syncCashToCashDefaultAmount()" placeholder="Helper" class="acc-input px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                  <input type="text" name="tkbmSelling" value="${formatNumber(b?.tkbmSelling || 0)}" oninput="syncCashToCashDefaultAmount()" placeholder="TKBM" class="acc-input px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                  <input type="text" name="inapSelling" value="${formatNumber(b?.inapSelling || 0)}" oninput="syncCashToCashDefaultAmount()" placeholder="Inap" class="acc-input px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                </div>
+              </div>
+              <div class="space-y-2">
+                <div class="font-bold text-amber-800">Tarif Buying / Uang Jalan</div>
+                <input type="text" name="buyingUJ" value="${formatNumber(b?.buyingUJ || 0)}" placeholder="Buying / UJ Pokok" class="acc-input w-full px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                <div class="grid grid-cols-2 gap-2">
+                  <input type="text" name="multidropBuying" value="${formatNumber(b?.multidropBuying || 0)}" placeholder="Multidrop B" class="acc-input px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                  <input type="text" name="helperBuying" value="${formatNumber(b?.helperBuying || 0)}" placeholder="Helper B" class="acc-input px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                  <input type="text" name="tkbmBuying" value="${formatNumber(b?.tkbmBuying || 0)}" placeholder="TKBM B" class="acc-input px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                  <input type="text" name="inapBuying" value="${formatNumber(b?.inapBuying || 0)}" placeholder="Inap B" class="acc-input px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Skema Invoice: Normal vs Cash to Cash -->
+            <div class="p-4 rounded-2xl bg-blue-50/50 border border-blue-200 space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block font-bold text-aklblue-900 mb-1">Skema Invoice *</label>
+                  <select name="skemaInvoice" id="selSkemaInvoice" onchange="onSkemaInvoiceChange(this.value)" class="w-full px-3 py-2 rounded-xl border border-blue-300 bg-white font-bold">
+                    <option value="Normal" ${!isCash ? 'selected' : ''}>Normal (Tagih via Modul Invoice)</option>
+                    <option value="Cash to Cash" ${isCash ? 'selected' : ''}>Cash to Cash (Langsung Lunas)</option>
+                  </select>
+                </div>
+                <div id="wrapCashTglBayar" class="${isCash ? '' : 'hidden'}">
+                  <label class="block font-semibold text-stone-700 mb-1">Tanggal Bayar *</label>
+                  <input type="date" name="tglBayar" id="inpCashTglBayar" value="${b?.tglBayar || tgl}" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white" />
+                </div>
+                <div id="wrapCashNominal" class="${isCash ? '' : 'hidden'}">
+                  <label class="block font-semibold text-stone-700 mb-1">Nominal Pembayaran (Rp) *</label>
+                  <input type="text" name="nominalPembayaran" id="inpCashNominal" value="${formatNumber(b?.nominalPembayaran || b?.totalSelling || 0)}" class="acc-input w-full px-3 py-2 rounded-xl border border-stone-300 bg-white acc-num font-bold" />
+                </div>
+              </div>
+            </div>
+          </form>
+        `,
+        footerHtml: `
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-700">Batal</button>
+          <button type="submit" form="frmBooking" class="px-5 py-2 rounded-xl text-xs font-bold bg-terracotta-600 text-white hover:bg-terracotta-700">Simpan Booking</button>
+        `
+      });
+    }
+
+    function toggleBookingAssetFields(val) {
+      const wrap = document.getElementById('wrapNamaVendor');
+      if (wrap) wrap.classList.toggle('hidden', val !== 'VM');
+    }
+
+    function onSkemaInvoiceChange(val) {
+      const isCash = val === 'Cash to Cash';
+      document.getElementById('wrapCashTglBayar')?.classList.toggle('hidden', !isCash);
+      document.getElementById('wrapCashNominal')?.classList.toggle('hidden', !isCash);
+      if (isCash) syncCashToCashDefaultAmount();
+    }
+
+    function syncCashToCashDefaultAmount() {
+      const f = document.getElementById('frmBooking');
+      if (!f || f.elements['skemaInvoice']?.value !== 'Cash to Cash') return;
+      const totalSell = parseNumber(f.elements['sellingPokok'].value)
+        + parseNumber(f.elements['multidropSelling'].value)
+        + parseNumber(f.elements['helperSelling'].value)
+        + parseNumber(f.elements['tkbmSelling'].value)
+        + parseNumber(f.elements['inapSelling'].value);
+      const nomInp = document.getElementById('inpCashNominal');
+      if (nomInp) nomInp.value = formatNumber(totalSell);
+    }
+
+    function saveBookingModal(e) {
+      if (e) e.preventDefault();
+      const f = document.getElementById('frmBooking');
+      if (!f) return;
+      const raw = Object.fromEntries(new FormData(f).entries());
+      if (raw.skemaInvoice === 'Normal') {
+        raw.tglBayar = '';
+        raw.nominalPembayaran = 0;
+      }
+      const existingIdx = raw.id ? appState.bookings.findIndex(x => x.id === raw.id) : -1;
+      if (existingIdx >= 0 && raw.skemaInvoice === 'Normal') {
+        raw.noInvoice = appState.bookings[existingIdx].noInvoice;
+        raw.tglInv = appState.bookings[existingIdx].tglInv;
+        raw.tglJto = appState.bookings[existingIdx].tglJto;
+      }
+      const built = buildBookingRecord(raw);
+      if (existingIdx >= 0) appState.bookings[existingIdx] = built;
+      else appState.bookings.unshift(built);
+
+      syncBookingJournals(built);
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast(`Booking ${built.idbooking} berhasil disimpan.`, 'success');
+    }
+
+    function deleteBookingRecord(id) {
+      const idx = (appState.bookings || []).findIndex(b => b.id === id);
+      if (idx < 0) return;
+      const b = appState.bookings[idx];
+      removeJournalByRef(`REV-${b.idbooking}`);
+      removeJournalByRef(`HPP-${b.idbooking}`);
+      appState.bookings.splice(idx, 1);
+      saveState();
+      renderCurrentPage();
+      showToast(`Booking ${b.idbooking} dihapus.`, 'info');
+    }
+
+    // =========================================================================
+    // 10. MONITORING PERJALANAN, INVOICE, BIAYA, ARMADA, KARYAWAN, AKTIVA, JURNAL, LAPORAN
+    // =========================================================================
+    function renderMonitoringView() {
+      const logs = appState.monitoringLogs || [];
+      return `
+        <div class="bg-white p-4 rounded-2xl border border-stone-200/80 flex items-center justify-between">
+          <div class="text-xs text-stone-600">Total laporan GPS &amp; kamera dari driver: <strong>${logs.length} Laporan</strong></div>
+          <button onclick="openDriverLoginModal()" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">Buka Portal Driver</button>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          ${logs.length === 0 ? '<div class="col-span-full bg-white p-8 rounded-2xl text-center text-xs text-stone-400">Belum ada laporan monitoring dari driver.</div>' : logs.map(m => `
+            <div class="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-2xs flex flex-col">
+              ${m.photoDataUrl ? `<img src="${m.photoDataUrl}" class="w-full h-48 object-cover bg-stone-900" />` : ''}
+              <div class="p-4 space-y-1.5 text-xs flex-1">
+                <div class="flex items-center justify-between">
+                  <span class="font-mono font-bold text-aklblue-900">${escapeHtml(m.nopol)}</span>
+                  <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">${escapeHtml(m.statusTrip)}</span>
+                </div>
+                <div class="font-semibold text-espresso-900">${escapeHtml(m.konsumen)} (${escapeHtml(m.idbooking)})</div>
+                <div class="text-stone-600">Driver: ${escapeHtml(m.driverName)} (${escapeHtml(m.driverHp)})</div>
+                <div class="text-stone-600">Waktu: <strong>${formatDateDisplay(m.tanggal)} ${escapeHtml(m.jam)}</strong></div>
+                <div class="text-stone-700 font-medium pt-1">${escapeHtml(m.lokasi)}</div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function renderInvoiceView() {
+      const invoices = appState.invoices || [];
+      return `
+        <div class="bg-white p-4 rounded-2xl border border-stone-200/80 flex items-center justify-between">
+          <div class="text-xs font-semibold text-stone-600">Daftar Invoice Penagihan (${invoices.length} Dokumen)</div>
+          <button onclick="openCreateInvoiceModal()" class="px-4 py-2 rounded-xl bg-terracotta-600 text-white text-xs font-bold cursor-pointer">+ Terbitkan Invoice</button>
+        </div>
+        <div class="bg-white rounded-2xl border border-stone-200/80 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-ivory-100 font-bold border-b border-stone-200">
+                <tr><th class="p-3">No. Invoice</th><th class="p-3">Konsumen</th><th class="p-3">Tgl INV / JTO</th><th class="p-3 text-right">Total Tagihan</th><th class="p-3">Status</th><th class="p-3 text-center">Aksi</th></tr>
+              </thead>
+              <tbody class="divide-y divide-stone-100">
+                ${invoices.length === 0 ? '<tr><td colspan="6" class="p-8 text-center text-stone-400">Belum ada invoice diterbitkan.</td></tr>' : invoices.map(inv => `
+                  <tr>
+                    <td class="p-3 font-mono font-bold text-aklblue-900">${escapeHtml(inv.noInvoice)}</td>
+                    <td class="p-3 font-semibold">${escapeHtml(inv.konsumen)}</td>
+                    <td class="p-3">${formatDateDisplay(inv.tglInv)} / ${formatDateDisplay(inv.tglJto)}</td>
+                    <td class="p-3 acc-num font-bold">${formatRupiah(inv.totalTagihan)}</td>
+                    <td class="p-3">${inv.status === 'Lunas' ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">Lunas (${formatDateDisplay(inv.tglBayar)})</span>` : '<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold">Belum Lunas</span>'}</td>
+                    <td class="p-3 text-center whitespace-nowrap">
+                      ${inv.status !== 'Lunas' ? `<button onclick="settleInvoiceDirect('${inv.id}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white font-bold mr-1 cursor-pointer">Lunasi</button>` : ''}
+                      <button onclick="openInvoicePdfPreview('${inv.id}')" class="px-2.5 py-1.5 rounded-lg bg-aklblue-900 text-white font-bold cursor-pointer">Preview PDF</button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function openCreateInvoiceModal() {
+      const unbilled = (appState.bookings || []).filter(b => b.skemaInvoice !== 'Cash to Cash' && (!b.noInvoice || b.noInvoice === '-'));
+      if (unbilled.length === 0) {
+        showToast('Tidak ada booking berstatus Normal yang belum ditagih.', 'warning');
+        return;
+      }
+      const customers = [...new Set(unbilled.map(b => b.konsumen))];
+      const today = getTodayISO();
+      const jto = new Date(Date.now() + 15 * 86400000).toISOString().substring(0, 10);
+      const noInv = `INV/AKL/${today.substring(0, 4)}/${today.substring(5, 7)}/${String((appState.invoices || []).length + 1).padStart(4, '0')}`;
+
+      openModal({
+        title: 'Terbitkan Multi-Booking Invoice',
+        bodyHtml: `
+          <form id="frmNewInvoice" onsubmit="saveNewInvoice(event)" class="space-y-4 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label class="block font-semibold mb-1">No. Invoice *</label><input type="text" name="noInvoice" value="${noInv}" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono font-bold" required /></div>
+              <div><label class="block font-semibold mb-1">Tgl Invoice *</label><input type="date" name="tglInv" value="${today}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Tgl Jatuh Tempo *</label><input type="date" name="tglJto" value="${jto}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Customer *</label>
+              <select name="konsumen" onchange="renderInvoiceOrderChecklist(this.value)" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white font-semibold">
+                ${customers.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}
+              </select>
+            </div>
+            <div id="invChecklistWrap" class="border border-stone-200 rounded-2xl divide-y divide-stone-100 max-h-52 overflow-y-auto"></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">PPN (%)</label><input type="number" step="0.1" name="ppnPct" value="1.1" class="w-full px-3 py-2 rounded-xl border border-stone-300" /></div>
+              <div><label class="block font-semibold mb-1">PPh 23 (%)</label><input type="number" step="0.1" name="pphPct" value="2" class="w-full px-3 py-2 rounded-xl border border-stone-300" /></div>
+            </div>
+          </form>
+        `,
+        footerHtml: `
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-700">Batal</button>
+          <button type="submit" form="frmNewInvoice" class="px-5 py-2 rounded-xl text-xs font-bold bg-terracotta-600 text-white">Terbitkan Invoice</button>
+        `
+      });
+      renderInvoiceOrderChecklist(customers[0]);
+    }
+
+    function renderInvoiceOrderChecklist(cust) {
+      const wrap = document.getElementById('invChecklistWrap');
+      if (!wrap) return;
+      const list = (appState.bookings || []).filter(b => b.konsumen === cust && b.skemaInvoice !== 'Cash to Cash' && (!b.noInvoice || b.noInvoice === '-'));
+      wrap.innerHTML = list.map(b => `
+        <label class="flex items-center justify-between p-3 hover:bg-ivory-50 cursor-pointer">
+          <span class="flex items-center gap-2">
+            <input type="checkbox" name="bkgIds" value="${b.id}" checked />
+            <span class="font-mono font-bold">${escapeHtml(b.idbooking)}</span> — ${escapeHtml(b.origin)} &rarr; ${escapeHtml(b.destinasi)} (${escapeHtml(b.nopol)})
+          </span>
+          <span class="font-mono font-bold">${formatRupiah(b.totalSelling)}</span>
+        </label>
+      `).join('');
+    }
+
+    function saveNewInvoice(e) {
+      if (e) e.preventDefault();
+      const f = document.getElementById('frmNewInvoice');
+      if (!f) return;
+      const ids = Array.from(f.querySelectorAll('input[name="bkgIds"]:checked')).map(cb => cb.value);
+      if (ids.length === 0) {
+        showToast('Pilih minimal 1 booking.', 'warning');
+        return;
+      }
+      const noInvoice = f.elements['noInvoice'].value.trim();
+      const tglInv = f.elements['tglInv'].value;
+      const tglJto = f.elements['tglJto'].value;
+      const konsumen = f.elements['konsumen'].value;
+      const ppnPct = parseNumber(f.elements['ppnPct'].value);
+      const pphPct = parseNumber(f.elements['pphPct'].value);
+
+      let sub = 0;
+      ids.forEach(bid => {
+        const b = appState.bookings.find(x => x.id === bid);
+        if (b) {
+          sub += b.totalSelling;
+          b.noInvoice = noInvoice;
+          b.tglInv = tglInv;
+          b.tglJto = tglJto;
+        }
+      });
+
+      const ppnNominal = Math.round(sub * ppnPct / 100);
+      const pphNominal = Math.round(sub * pphPct / 100);
+      const totalTagihan = sub + ppnNominal - pphNominal;
+
+      appState.invoices.unshift({
+        id: generateUID('INV'),
+        noInvoice, konsumen, tglInv, tglJto, bookingIds: ids,
+        subtotalSelling: sub, ppnPct, ppnNominal, pphPct, pphNominal, totalTagihan,
+        status: 'Belum Lunas', tglBayar: '', nominalPembayaran: 0
+      });
+
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast(`Invoice ${noInvoice} diterbitkan.`, 'success');
+    }
+
+    function settleInvoiceDirect(invId) {
+      const inv = (appState.invoices || []).find(i => i.id === invId);
+      if (!inv) return;
+      const today = getTodayISO();
+      inv.status = 'Lunas';
+      inv.tglBayar = today;
+      inv.nominalPembayaran = inv.totalTagihan;
+      (inv.bookingIds || []).forEach(bid => {
+        const b = appState.bookings.find(x => x.id === bid);
+        if (b) {
+          b.tglBayar = today;
+          b.nominalPembayaran = b.totalSelling;
+        }
+      });
+      syncInvoiceSettlementJournal(inv);
+      saveState();
+      renderCurrentPage();
+      showToast(`Invoice ${inv.noInvoice} telah dilunasi.`, 'success');
+    }
+
+    function openInvoicePdfPreview(invId) {
+      const inv = (appState.invoices || []).find(i => i.id === invId);
+      if (!inv) return;
+      const rows = (appState.bookings || []).filter(b => (inv.bookingIds || []).includes(b.id));
+      const docHtml = `
+        <div id="invoicePdfDocument" class="bg-ivory-50 p-8 border border-stone-300 rounded-xl text-espresso-900 space-y-5 text-xs">
+          <div class="flex justify-between items-start border-b-2 border-terracotta-600 pb-4">
+            <div>
+              <div class="font-display font-extrabold text-xl text-aklblue-900">${escapeHtml(appState.company.name)}</div>
+              <div class="text-stone-600 mt-1">${escapeHtml(appState.company.address1)}</div>
+              <div class="text-stone-600">Telp: ${escapeHtml(appState.company.phone)} • NPWP: ${escapeHtml(appState.company.npwp)}</div>
+            </div>
+            <div class="text-right">
+              <div class="font-display font-extrabold text-2xl text-aklblue-900">INVOICE</div>
+              <div class="font-mono font-bold mt-1">${escapeHtml(inv.noInvoice)}</div>
+              <div>Tanggal: <strong>${formatDateDisplay(inv.tglInv)}</strong></div>
+              <div>Jatuh Tempo: <strong>${formatDateDisplay(inv.tglJto)}</strong></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <div class="font-bold text-stone-500">KEPADA / BILL TO:</div>
+              <div class="font-bold text-sm mt-0.5">${escapeHtml(inv.konsumen)}</div>
+            </div>
+            <div class="text-right">
+              <div>Status: <strong>${inv.status.toUpperCase()}</strong></div>
+              <div>Total Booking: <strong>${rows.length} Order</strong></div>
+            </div>
+          </div>
+
+          <table class="w-full border-collapse border border-stone-300">
+            <thead class="bg-terracotta-600 text-white">
+              <tr>
+                <th class="border border-stone-300 p-2">NO</th>
+                <th class="border border-stone-300 p-2">ID BOOKING</th>
+                <th class="border border-stone-300 p-2">TANGGAL</th>
+                <th class="border border-stone-300 p-2">SURAT JALAN</th>
+                <th class="border border-stone-300 p-2">UNIT / NOPOL</th>
+                <th class="border border-stone-300 p-2">RUTE</th>
+                <th class="border border-stone-300 p-2 text-right">JUMLAH (IDR)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map((r, i) => `
+                <tr>
+                  <td class="border border-stone-300 p-2 text-center">${i + 1}</td>
+                  <td class="border border-stone-300 p-2 font-mono font-bold">${escapeHtml(r.idbooking)}</td>
+                  <td class="border border-stone-300 p-2">${formatDateDisplay(r.tanggal)}</td>
+                  <td class="border border-stone-300 p-2">${escapeHtml(r.nomorSuratJalan || '-')}</td>
+                  <td class="border border-stone-300 p-2">${escapeHtml(r.tipeUnit)} • ${escapeHtml(r.nopol)}</td>
+                  <td class="border border-stone-300 p-2">${escapeHtml(r.origin)} &rarr; ${escapeHtml(r.destinasi)}</td>
+                  <td class="border border-stone-300 p-2 text-right font-mono">${formatNumber(r.totalSelling)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+
+          <div class="flex justify-end">
+            <div class="w-64 space-y-1">
+              <div class="flex justify-between"><span>Subtotal:</span><span class="font-mono">${formatRupiah(inv.subtotalSelling)}</span></div>
+              <div class="flex justify-between"><span>PPN (${inv.ppnPct}%):</span><span class="font-mono">${formatRupiah(inv.ppnNominal)}</span></div>
+              <div class="flex justify-between"><span>PPh 23 (${inv.pphPct}%):</span><span class="font-mono">(${formatRupiah(inv.pphNominal)})</span></div>
+              <div class="flex justify-between font-bold text-sm border-t-2 border-terracotta-600 pt-1.5"><span>Total Tagihan:</span><span class="font-mono">${formatRupiah(inv.totalTagihan)}</span></div>
+            </div>
+          </div>
+
+          <div class="pt-2 border-t border-stone-300 flex justify-between items-end">
+            <div>
+              <div class="font-bold">Terbilang:</div>
+              <div class="italic">${escapeHtml(terbilangRupiah(inv.totalTagihan))}</div>
+              <div class="font-bold mt-2">Rekening Pembayaran:</div>
+              <div>${escapeHtml(appState.company.bankName)} • No. Rek: <strong>${escapeHtml(appState.company.bankAcc)}</strong> A/N ${escapeHtml(appState.company.bankHolder)}</div>
+            </div>
+            <div class="text-center">
+              <div>Hormat Kami,</div>
+              <div class="font-bold mt-10">${escapeHtml(appState.company.name)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('pdfInvoicePrintContainer').innerHTML = docHtml;
+      openModal({
+        title: `Preview Dokumen Invoice — ${inv.noInvoice}`,
+        bodyHtml: docHtml,
+        footerHtml: `
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-700">Tutup</button>
+          <button type="button" onclick="downloadInvoicePdfFile('${escapeHtml(inv.noInvoice)}')" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white cursor-pointer">Download File PDF</button>
+          <button type="button" onclick="window.print()" class="px-4 py-2 rounded-xl text-xs font-bold bg-aklblue-900 text-white cursor-pointer">Cetak / Print PDF</button>
+        `
+      });
+    }
+
+    function downloadInvoicePdfFile(noInv) {
+      const el = document.getElementById('invoicePdfDocument');
+      if (!el || typeof html2pdf === 'undefined') {
+        window.print();
+        return;
+      }
+      html2pdf().set({
+        margin: 8,
+        filename: `${String(noInv).replace(/[\/\\]/g, '_')}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2 },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+      }).from(el).save();
+    }
+
+    function renderBiayaOrderView() {
+      const vmList = (appState.bookings || []).filter(b => b.idAsset === 'VM');
+      const orgList = (appState.bookings || []).filter(b => b.idAsset === 'Organik');
+      const activeList = biayaOrderTab === 'VM' ? vmList : orgList;
+
+      return `
+        <div class="bg-white p-4 rounded-2xl border border-stone-200/80 flex flex-wrap gap-2">
+          <button onclick="biayaOrderTab='VM'; renderCurrentPage();" class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${biayaOrderTab === 'VM' ? 'bg-terracotta-600 text-white' : 'bg-ivory-100 text-stone-700'}">Hutang Mitra / Vendor — VM (${vmList.length})</button>
+          <button onclick="biayaOrderTab='Organik'; renderCurrentPage();" class="px-4 py-2 rounded-xl text-xs font-bold cursor-pointer ${biayaOrderTab === 'Organik' ? 'bg-aklblue-900 text-white' : 'bg-ivory-100 text-stone-700'}">Biaya Operasional Order — Organik (${orgList.length})</button>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-stone-200/80 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-ivory-100 font-bold border-b border-stone-200">
+                <tr><th class="p-3">ID Booking</th><th class="p-3">Tanggal</th><th class="p-3">${biayaOrderTab === 'VM' ? 'Mitra / Vendor VM' : 'Nopol & Driver Organik'}</th><th class="p-3 text-right">Nominal Biaya / UJ</th><th class="p-3">Status</th><th class="p-3 text-center">Aksi</th></tr>
+              </thead>
+              <tbody class="divide-y divide-stone-100">
+                ${activeList.length === 0 ? '<tr><td colspan="6" class="p-8 text-center text-stone-400">Tidak ada data pada kategori ini.</td></tr>' : activeList.map(b => `
+                  <tr>
+                    <td class="p-3 font-mono font-bold">${escapeHtml(b.idbooking)}</td>
+                    <td class="p-3">${formatDateDisplay(b.tanggal)}</td>
+                    <td class="p-3 font-semibold">${biayaOrderTab === 'VM' ? escapeHtml(b.namaVendor) : `${escapeHtml(b.nopol)} (${escapeHtml(b.driver || '-')})`}</td>
+                    <td class="p-3 acc-num font-bold">${formatRupiah(b.totalBuying)}</td>
+                    <td class="p-3">${biayaOrderTab === 'VM' ? (b.vmPaidDate ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">Lunas (${formatDateDisplay(b.vmPaidDate)})</span>` : '<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 font-bold">Hutang Vendor</span>') : '<span class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold">Biaya Operasional Order</span>'}</td>
+                    <td class="p-3 text-center">
+                      ${biayaOrderTab === 'VM' && !b.vmPaidDate ? `<button onclick="settleVendorVm('${b.id}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer">Bayar Mitra</button>` : '-'}
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function settleVendorVm(bookingId) {
+      const b = (appState.bookings || []).find(x => x.id === bookingId);
+      if (!b) return;
+      b.vmPaidDate = getTodayISO();
+      b.vmPaidAmount = b.totalBuying;
+      syncBookingJournals(b);
+      saveState();
+      renderCurrentPage();
+      showToast(`Hutang vendor untuk ${b.idbooking} telah dilunasi.`, 'success');
+    }
+
+    function renderBiayaOperasionalView() {
+      const list = (appState.biayaOperasional || []).filter(x => matchesPeriod(x.tanggal));
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onsubmit="addBiayaOps(event)" class="bg-white p-5 rounded-2xl border border-stone-200 space-y-3 text-xs h-fit">
+            <div class="font-display font-bold text-sm">Tambah Biaya Operasional</div>
+            <input type="date" name="tanggal" value="${getTodayISO()}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required />
+            <input type="text" name="keterangan" placeholder="Keterangan biaya operasional" class="w-full px-3 py-2 rounded-xl border border-stone-300" required />
+            <input type="text" name="nominal" placeholder="Nominal (Rp)" class="acc-input w-full px-3 py-2 rounded-xl border border-stone-300 acc-num" required />
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-terracotta-600 text-white font-bold cursor-pointer">Simpan &amp; Jurnal</button>
+          </form>
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 overflow-hidden">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-ivory-100 font-bold border-b border-stone-200"><tr><th class="p-3">Tanggal</th><th class="p-3">Keterangan</th><th class="p-3 text-right">Nominal</th></tr></thead>
+              <tbody class="divide-y divide-stone-100">
+                ${list.length === 0 ? '<tr><td colspan="3" class="p-6 text-center text-stone-400">Belum ada biaya operasional.</td></tr>' : list.map(x => `<tr><td class="p-3">${formatDateDisplay(x.tanggal)}</td><td class="p-3">${escapeHtml(x.keterangan)}</td><td class="p-3 acc-num font-bold">${formatRupiah(x.nominal)}</td></tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function addBiayaOps(e) {
+      e.preventDefault();
+      const f = e.target;
+      const item = { id: generateUID('OPS'), tanggal: f.tanggal.value, keterangan: f.keterangan.value.trim(), nominal: parseNumber(f.nominal.value) };
+      appState.biayaOperasional.unshift(item);
+      upsertJournalEntry({
+        ref: item.id, tanggal: item.tanggal, keterangan: `Biaya Operasional: ${item.keterangan}`,
+        entries: [{ akun: COA.BEBAN_OPERASIONAL, debit: item.nominal, kredit: 0 }, { akun: COA.KAS_BANK, debit: 0, kredit: item.nominal }]
+      });
+      saveState();
+      renderCurrentPage();
+      showToast('Biaya operasional dicatat.', 'success');
+    }
+
+    function renderBiayaRutinView() {
+      const list = appState.biayaRutin || [];
+      const period = getTodayISO().substring(0, 7);
+      return `
+        <div class="bg-white rounded-2xl border border-stone-200 overflow-hidden">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-ivory-100 font-bold border-b border-stone-200"><tr><th class="p-3">Nama Biaya Rutin</th><th class="p-3 text-right">Nominal</th><th class="p-3 text-center">Posting Bulan (${period})</th></tr></thead>
+            <tbody class="divide-y divide-stone-100">
+              ${list.map(r => `<tr><td class="p-3 font-semibold">${escapeHtml(r.nama)}</td><td class="p-3 acc-num font-bold">${formatRupiah(r.nominal)}</td><td class="p-3 text-center"><button onclick="postRutinMonth('${r.id}')" class="px-3 py-1.5 rounded-lg bg-aklblue-900 text-white font-bold cursor-pointer">${r.lastPostedPeriod === period ? 'Terposting' : 'Posting Bulan Ini'}</button></td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function postRutinMonth(id) {
+      const r = (appState.biayaRutin || []).find(x => x.id === id);
+      if (!r) return;
+      const period = getTodayISO().substring(0, 7);
+      upsertJournalEntry({
+        ref: `RTN-${r.id}-${period}`, tanggal: getTodayISO(), keterangan: `Biaya Rutin (${period}): ${r.nama}`,
+        entries: [{ akun: r.akunBeban || COA.BEBAN_SEWA_KANTOR, debit: r.nominal, kredit: 0 }, { akun: COA.KAS_BANK, debit: 0, kredit: r.nominal }]
+      });
+      r.lastPostedPeriod = period;
+      saveState();
+      renderCurrentPage();
+      showToast('Biaya rutin diposting ke jurnal.', 'success');
+    }
+
+    function renderRentalArmadaView() {
+      const list = appState.rentalArmada || [];
+      return `
+        <div class="bg-white rounded-2xl border border-stone-200 overflow-hidden">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-ivory-100 font-bold border-b border-stone-200"><tr><th class="p-3">Nopol &amp; Kode</th><th class="p-3">Tipe &amp; Mitra</th><th class="p-3 text-right">Sewa Bulanan</th><th class="p-3 text-center">Jurnal Bulanan</th></tr></thead>
+            <tbody class="divide-y divide-stone-100">
+              ${list.map(a => `<tr><td class="p-3 font-mono font-bold">${escapeHtml(a.nopol)} (${escapeHtml(a.kode)})</td><td class="p-3">${escapeHtml(a.tipeUnit)} — ${escapeHtml(a.mitra)}</td><td class="p-3 acc-num font-bold">${formatRupiah(a.sewaBulanan)}</td><td class="p-3 text-center"><button onclick="postRentalArmada('${a.id}')" class="px-3 py-1.5 rounded-lg bg-terracotta-600 text-white font-bold cursor-pointer">Posting Sewa Bulan Ini</button></td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function postRentalArmada(id) {
+      const a = (appState.rentalArmada || []).find(x => x.id === id);
+      if (!a) return;
+      const period = getTodayISO().substring(0, 7);
+      upsertJournalEntry({
+        ref: `RENT-${a.id}-${period}`, tanggal: getTodayISO(), keterangan: `Sewa Armada Bulanan (${period}): ${a.nopol} (${a.mitra})`,
+        entries: [{ akun: COA.BEBAN_SEWA_ARMADA, debit: a.sewaBulanan, kredit: 0 }, { akun: COA.KAS_BANK, debit: 0, kredit: a.sewaBulanan }]
+      });
+      saveState();
+      showToast(`Sewa armada ${a.nopol} diposting ke jurnal.`, 'success');
+    }
+
+    function renderKaryawanView() {
+      const list = appState.karyawan || [];
+      return `
+        <div class="bg-white p-4 rounded-2xl border border-stone-200 flex justify-between items-center mb-4">
+          <div class="text-xs font-bold">Total Karyawan: ${list.length} Orang</div>
+          <button onclick="postPayrollAll()" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">Posting Gaji Bulan Ini</button>
+        </div>
+        <div class="bg-white rounded-2xl border border-stone-200 overflow-hidden">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-ivory-100 font-bold border-b border-stone-200"><tr><th class="p-3">NIK &amp; Nama</th><th class="p-3">Jabatan</th><th class="p-3">Kontrak</th><th class="p-3 text-right">Gaji Bulanan</th></tr></thead>
+            <tbody class="divide-y divide-stone-100">
+              ${list.map(k => `<tr><td class="p-3 font-semibold">${escapeHtml(k.nama)} (${escapeHtml(k.nik)})</td><td class="p-3">${escapeHtml(k.jabatan)}</td><td class="p-3">${escapeHtml(k.statusKontrak)}</td><td class="p-3 acc-num font-bold">${formatRupiah(k.gajiBulanan)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function postPayrollAll() {
+      const total = (appState.karyawan || []).reduce((s, k) => s + parseNumber(k.gajiBulanan), 0);
+      const period = getTodayISO().substring(0, 7);
+      upsertJournalEntry({
+        ref: `PAYROLL-${period}`, tanggal: getTodayISO(), keterangan: `Beban Gaji Karyawan Periode ${period}`,
+        entries: [{ akun: COA.BEBAN_GAJI, debit: total, kredit: 0 }, { akun: COA.KAS_BANK, debit: 0, kredit: total }]
+      });
+      saveState();
+      showToast(`Gaji karyawan (${formatRupiah(total)}) diposting ke jurnal.`, 'success');
+    }
+
+    function renderAktivaView() {
+      const list = appState.aktiva || [];
+      return `
+        <div class="bg-white rounded-2xl border border-stone-200 overflow-hidden">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-ivory-100 font-bold border-b border-stone-200"><tr><th class="p-3">Kode &amp; Nama Aktiva</th><th class="p-3 text-right">Harga Perolehan</th><th class="p-3 text-right">Akum. Penyusutan</th><th class="p-3 text-center">Aksi</th></tr></thead>
+            <tbody class="divide-y divide-stone-100">
+              ${list.map(a => `<tr><td class="p-3 font-semibold">${escapeHtml(a.nama)} (${escapeHtml(a.kode)})</td><td class="p-3 acc-num">${formatRupiah(a.hargaPerolehan)}</td><td class="p-3 acc-num text-rose-700">${formatRupiah(a.akumPenyusutan)}</td><td class="p-3 text-center"><button onclick="depreciateAsset('${a.id}')" class="px-3 py-1.5 rounded-lg bg-aklblue-900 text-white font-bold cursor-pointer">Susutkan Bulan Ini</button></td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    function depreciateAsset(id) {
+      const a = (appState.aktiva || []).find(x => x.id === id);
+      if (!a) return;
+      const monthly = Math.max(0, Math.round((a.hargaPerolehan - a.nilaiResidu) / (a.umurBulan || 60)));
+      const period = getTodayISO().substring(0, 7);
+      a.akumPenyusutan = parseNumber(a.akumPenyusutan) + monthly;
+      upsertJournalEntry({
+        ref: `DEPR-${a.id}-${period}`, tanggal: getTodayISO(), keterangan: `Penyusutan Aktiva (${period}): ${a.nama}`,
+        entries: [{ akun: COA.BEBAN_PENYUSUTAN, debit: monthly, kredit: 0 }, { akun: COA.AKUM_PENYUSUTAN, debit: 0, kredit: monthly }]
+      });
+      saveState();
+      renderCurrentPage();
+      showToast(`Penyusutan ${a.nama} diposting.`, 'success');
+    }
+
+    function renderJurnalView() {
+      const list = (appState.jurnal || []).filter(j => matchesPeriod(j.tanggal));
+      return `
+        ${renderPeriodFilterHtml()}
+        <div class="bg-white rounded-2xl border border-stone-200 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-ivory-100 font-bold border-b border-stone-200"><tr><th class="p-3">Tanggal</th><th class="p-3">Referensi</th><th class="p-3">Akun &amp; Keterangan</th><th class="p-3 text-right">Debit</th><th class="p-3 text-right">Kredit</th></tr></thead>
+              <tbody class="divide-y divide-stone-200">
+                ${list.map(j => `
+                  <tr>
+                    <td class="p-3 align-top whitespace-nowrap">${formatDateDisplay(j.tanggal)}</td>
+                    <td class="p-3 align-top font-mono font-bold text-aklblue-900 whitespace-nowrap">${escapeHtml(j.ref)}</td>
+                    <td colspan="3" class="p-0">
+                      <table class="w-full">
+                        ${(j.entries || []).map(e => `<tr><td class="p-2 ${e.kredit > 0 ? 'pl-8 text-stone-600' : 'font-semibold'}">${escapeHtml(e.akun)}</td><td class="p-2 acc-num w-36">${e.debit > 0 ? formatRupiah(e.debit) : '-'}</td><td class="p-2 acc-num w-36">${e.kredit > 0 ? formatRupiah(e.kredit) : '-'}</td></tr>`).join('')}
+                        <tr><td colspan="3" class="px-2 pb-2 text-[11px] italic text-stone-500">${escapeHtml(j.keterangan)}</td></tr>
+                      </table>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLaporanView() {
+      const ledger = {};
+      Object.values(COA).forEach(a => { ledger[a] = 0; });
+      (appState.jurnal || []).forEach(j => {
+        (j.entries || []).forEach(e => {
+          ledger[e.akun] = (ledger[e.akun] || 0) + parseNumber(e.debit) - parseNumber(e.kredit);
+        });
+      });
+
+      const rev = Math.abs(Math.min(0, ledger[COA.PENDAPATAN_JASA] || 0));
+      const hpp = (ledger[COA.HPP_UANG_JALAN] || 0) + (ledger[COA.HPP_VENDOR_VM] || 0) + (ledger[COA.BEBAN_SEWA_ARMADA] || 0);
+      const opex = (ledger[COA.BEBAN_GAJI] || 0) + (ledger[COA.BEBAN_OPERASIONAL] || 0) + (ledger[COA.BEBAN_SEWA_KANTOR] || 0) + (ledger[COA.BEBAN_PENYUSUTAN] || 0) + (ledger[COA.BEBAN_LAIN] || 0);
+      const net = rev - hpp - opex;
+
+      const kas = ledger[COA.KAS_BANK] || 0;
+      const piutang = Math.max(0, ledger[COA.PIUTANG_USAHA] || 0);
+      const aktivaNet = Math.max(0, (ledger[COA.AKTIVA_TETAP] || 0) + (ledger[COA.AKUM_PENYUSUTAN] || 0));
+      const totalAktiva = kas + piutang + aktivaNet;
+      const hutangVm = Math.abs(Math.min(0, ledger[COA.HUTANG_VENDOR_VM] || 0));
+      const modal = Math.abs(Math.min(0, ledger[COA.MODAL_AWAL] || 0));
+
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
+          <div class="bg-white p-6 rounded-2xl border border-stone-200 space-y-3">
+            <h4 class="font-display font-bold text-base text-espresso-900 border-b pb-2">LAPORAN LABA - RUGI</h4>
+            <div class="flex justify-between"><span>Pendapatan Jasa Logistik</span><span class="acc-num font-bold">${formatRupiah(rev)}</span></div>
+            <div class="flex justify-between"><span>Total HPP (UJ, VM &amp; Sewa Armada)</span><span class="acc-num text-rose-700">(${formatRupiah(hpp)})</span></div>
+            <div class="flex justify-between font-bold border-t pt-2"><span>Gross Profit</span><span class="acc-num">${formatRupiah(rev - hpp)}</span></div>
+            <div class="flex justify-between"><span>Total Beban Operasional &amp; Penyusutan</span><span class="acc-num text-rose-700">(${formatRupiah(opex)})</span></div>
+            <div class="flex justify-between font-bold text-sm bg-espresso-900 text-white p-3 rounded-xl"><span>LABA BERSIH (NET PROFIT)</span><span class="acc-num">${formatRupiah(net)}</span></div>
+          </div>
+
+          <div class="bg-white p-6 rounded-2xl border border-stone-200 space-y-3">
+            <h4 class="font-display font-bold text-base text-espresso-900 border-b pb-2">NERACA KEUANGAN</h4>
+            <div class="flex justify-between"><span>Kas &amp; Bank Operasional</span><span class="acc-num font-bold">${formatRupiah(kas)}</span></div>
+            <div class="flex justify-between"><span>Piutang Usaha</span><span class="acc-num">${formatRupiah(piutang)}</span></div>
+            <div class="flex justify-between"><span>Aktiva Tetap (Nilai Buku)</span><span class="acc-num">${formatRupiah(aktivaNet)}</span></div>
+            <div class="flex justify-between font-bold border-t pt-2"><span>TOTAL AKTIVA</span><span class="acc-num">${formatRupiah(totalAktiva)}</span></div>
+            <div class="flex justify-between pt-2"><span>Hutang Mitra / Vendor (VM)</span><span class="acc-num text-rose-700">${formatRupiah(hutangVm)}</span></div>
+            <div class="flex justify-between"><span>Modal &amp; Laba Ditahan</span><span class="acc-num">${formatRupiah(totalAktiva - hutangVm)}</span></div>
+            <div class="flex justify-between font-bold text-sm bg-aklblue-900 text-white p-3 rounded-xl"><span>TOTAL PASIVA</span><span class="acc-num">${formatRupiah(totalAktiva)}</span></div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 11. EXCEL IMPORT/EXPORT & JSON BACKUP/RESTORE/RESET
+    // =========================================================================
+    function exportExcelAKL() {
+      if (!isMasterUnlocked) { openMasterUnlockModal(exportExcelAKL); return; }
+      if (typeof XLSX === 'undefined') { showToast('Library Excel belum siap.', 'error'); return; }
+      const rows = (appState.bookings || []).map(b => [
+        b.idbooking, formatDateDisplay(b.tanggal), b.konsumen, b.tipeUnit, b.nopol, b.idInvestor,
+        b.idAsset, b.origin, b.destinasi, b.nomorSuratJalan, b.namaVendor, b.driver,
+        b.sellingPokok, b.multidropSelling, b.helperSelling, b.tkbmSelling, b.inapSelling, b.totalSelling,
+        b.buyingUJ, b.multidropB, b.qty, b.multidropBuying, b.helperBuying, b.tkbmBuying, b.inapBuying, b.totalBuying,
+        b.margin, b.totalSelling > 0 ? Number((b.margin / b.totalSelling).toFixed(4)) : 0,
+        b.noInvoice || '-', formatDateDisplay(b.tglInv), formatDateDisplay(b.tglJto),
+        formatDateDisplay(b.tglBayar), b.nominalPembayaran || 0, b.namaKapal,
+        formatDateDisplay(b.tglMuat), b.jamMuat, formatDateDisplay(b.tglBongkar), b.jamBongkar, b.slaAktual, b.status
+      ]);
+      const ws = XLSX.utils.aoa_to_sheet([EXCEL_HEADERS, ...rows]);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'DATA MASTER');
+      XLSX.writeFile(wb, `AKL_DATA_MASTER_${getTodayISO()}.xlsx`);
+      showToast('File Excel berhasil diekspor.', 'success');
+    }
+
+    function importExcelAKL(e) {
+      if (!isMasterUnlocked) return;
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file || typeof XLSX === 'undefined') return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
+          const ws = wb.Sheets[wb.SheetNames.includes('DATA MASTER') ? 'DATA MASTER' : wb.SheetNames[0]];
+          const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+          let count = 0;
+          for (let r = 1; r < aoa.length; r++) {
+            const row = aoa[r];
+            if (!row[0] && !row[2]) continue;
+            const tgl = parseFlexibleDate(row[1]) || getTodayISO();
+            const tglBayar = parseFlexibleDate(row[31]);
+            const noInv = String(row[28] || '').trim();
+            const built = buildBookingRecord({
+              idbooking: String(row[0] || generateBookingID(tgl)).trim(),
+              tanggal: tgl, konsumen: row[2], tipeUnit: row[3], nopol: row[4], idInvestor: row[5],
+              idAsset: String(row[6] || '').toUpperCase() === 'VM' ? 'VM' : 'Organik',
+              origin: row[7], destinasi: row[8], nomorSuratJalan: row[9], namaVendor: row[10], driver: row[11],
+              sellingPokok: row[12], multidropSelling: row[13], helperSelling: row[14], tkbmSelling: row[15], inapSelling: row[16],
+              buyingUJ: row[18], multidropB: row[19], qty: row[20], multidropBuying: row[21], helperBuying: row[22], tkbmBuying: row[23], inapBuying: row[24],
+              skemaInvoice: noInv.toUpperCase() === 'CASH TO CASH' ? 'Cash to Cash' : 'Normal',
+              noInvoice: noInv === '-' ? '' : noInv,
+              tglInv: parseFlexibleDate(row[29]), tglJto: parseFlexibleDate(row[30]),
+              tglBayar, nominalPembayaran: row[32] || (tglBayar ? row[17] : 0),
+              namaKapal: row[33], tglMuat: parseFlexibleDate(row[34]), jamMuat: parseFlexibleTime(row[35]),
+              tglBongkar: parseFlexibleDate(row[36]), jamBongkar: parseFlexibleTime(row[37]), status: row[39]
+            });
+            const idx = appState.bookings.findIndex(x => x.idbooking === built.idbooking);
+            if (idx >= 0) appState.bookings[idx] = built;
+            else appState.bookings.push(built);
+            syncBookingJournals(built);
+            count++;
+          }
+          saveState();
+          renderCurrentPage();
+          showToast(`Berhasil mengimpor ${count} booking dari Excel.`, 'success');
+        } catch (err) {
+          showToast('Gagal impor Excel: ' + err.message, 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function downloadJsonBackup() {
+      if (!isMasterUnlocked) { openMasterUnlockModal(downloadJsonBackup); return; }
+      const blob = new Blob([JSON.stringify({ app: 'AKL_ERP', exportedAt: new Date().toISOString(), state: appState }, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Backup_AKL_${getTodayISO()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Backup JSON berhasil diunduh.', 'success');
+    }
+
+    function restoreJsonBackup(e) {
+      if (!isMasterUnlocked) return;
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.target.result);
+          const restored = parsed.state ? parsed.state : parsed;
+          if (!restored || !Array.isArray(restored.bookings)) throw new Error('Format JSON tidak valid.');
+          appState = { ...cloneDefaultState(), ...restored };
+          saveState();
+          renderCurrentPage();
+          showToast('Database berhasil di-restore.', 'success');
+        } catch (err) {
+          showToast('Gagal restore JSON: ' + err.message, 'error');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function openResetConfirmModal() {
+      if (!isMasterUnlocked) { openMasterUnlockModal(openResetConfirmModal); return; }
+      openModal({
+        title: 'Reset Seluruh Data Aplikasi',
+        maxWidth: 'max-w-md',
+        bodyHtml: `
+          <div class="space-y-3 text-xs">
+            <p class="text-rose-700 font-semibold">Seluruh data di perangkat ini dan database Firebase akan dikosongkan. Ketik <strong>RESET</strong> untuk melanjutkan:</p>
+            <input type="text" id="inpResetKeyword" placeholder="RESET" class="w-full px-3 py-2 rounded-xl border border-stone-300" />
+          </div>
+        `,
+        footerHtml: `
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-700">Batal</button>
+          <button type="button" onclick="executeAppReset()" class="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 text-white">Hapus Permanen</button>
+        `
+      });
+    }
+
+    function executeAppReset() {
+      const val = (document.getElementById('inpResetKeyword')?.value || '').trim().toUpperCase();
+      if (val !== 'RESET') {
+        showToast('Ketik RESET dengan benar.', 'warning');
+        return;
+      }
+      appState = cloneDefaultState();
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast('Seluruh data berhasil direset.', 'info');
+    }
+
+    // =========================================================================
+    // 12. APPLICATION BOOTSTRAP
+    // =========================================================================
+    async function initAKLApplication() {
+      loadState();
+      try {
+        const savedErp = sessionStorage.getItem(STORAGE_KEY_ERP_SESSION);
+        if (savedErp) erpSessionUser = JSON.parse(savedErp);
+      } catch (e) {}
+
+      applyActiveShellVisibility();
+      renderMasterAdminToolbar();
+      updateNavBadges();
+      if (erpSessionUser) navigate('dashboard');
+
+      await pullStateFromFirebase(false);
+      setInterval(() => {
+        pullStateFromFirebase(false);
+      }, 15000);
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initAKLApplication);
+    } else {
+      initAKLApplication();
+    }
+  </script>
+</body>
+</html>
