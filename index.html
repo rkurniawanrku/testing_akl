@@ -973,7 +973,7 @@
         return false;
       }
     }
-// ... existing code ... -->
+
     async function pullStateFromFirebase(notify = false) {
       if (isSyncingCloud) return;
       isSyncingCloud = true;
@@ -1016,9 +1016,7 @@
 
               try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-              } catch (e) {
-                // Ignore localStorage quota overflow
-              }
+              } catch (e) {}
               updateNavBadges();
               if (driverSession) {
                 renderDriverPortalView();
@@ -1046,9 +1044,7 @@
     function saveState() {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-      } catch (err) {
-        // Fallback if localStorage quota exceeded due to many photos; keep in memory & sync to Firebase
-      }
+      } catch (err) {}
       updateNavBadges();
       pushStateToFirebase();
     }
@@ -1106,13 +1102,16 @@
 
       if (b.totalSelling > 0) {
         const debitAcc = (isCash || isPaid) ? COA.KAS_BANK : COA.PIUTANG_USAHA;
+        const paidAmt = isPaid ? (parseNumber(b.nominalPembayaran) || b.totalSelling) : b.totalSelling;
         upsertJournalEntry({
           ref: refRev,
-          tanggal: b.tanggal,
-          keterangan: `Pendapatan Order ${b.idbooking} - ${b.konsumen} (${b.origin} -> ${b.destinasi})`,
+          tanggal: isPaid ? b.tglBayar : b.tanggal,
+          keterangan: isPaid
+            ? `Pendapatan Lunas Order ${b.idbooking} - ${b.konsumen} (${b.origin} -> ${b.destinasi})`
+            : `Pendapatan Order ${b.idbooking} - ${b.konsumen} (${b.origin} -> ${b.destinasi})`,
           entries: [
-            { akun: debitAcc, debit: b.totalSelling, kredit: 0 },
-            { akun: COA.PENDAPATAN_JASA, debit: 0, kredit: b.totalSelling }
+            { akun: debitAcc, debit: paidAmt, kredit: 0 },
+            { akun: COA.PENDAPATAN_JASA, debit: 0, kredit: paidAmt }
           ]
         });
       } else {
@@ -1124,7 +1123,7 @@
           const isVmSettled = Boolean(b.vmPaidDate);
           upsertJournalEntry({
             ref: refCost,
-            tanggal: b.tanggal,
+            tanggal: isVmSettled ? b.vmPaidDate : b.tanggal,
             keterangan: `Biaya Sewa Vendor VM ${b.idbooking} - ${b.namaVendor || 'Mitra VM'}`,
             entries: [
               { akun: COA.HPP_VENDOR_VM, debit: b.totalBuying, kredit: 0 },
@@ -1154,6 +1153,19 @@
         const ppn = parseNumber(inv.ppnNominal);
         const pph = parseNumber(inv.pphNominal);
         const kas = parseNumber(inv.nominalPembayaran) || (sub + ppn - pph);
+
+        // If individual bookings already posted directly to KAS_BANK on import, avoid double counting Piutang
+        const linkedBookings = (appState.bookings || []).filter(b => (inv.bookingIds || []).includes(b.id));
+        const alreadyRecognizedAsCash = linkedBookings.length > 0 && linkedBookings.every(b => {
+          const revJ = (appState.jurnal || []).find(j => j.ref === `REV-${b.idbooking}`);
+          return revJ && revJ.entries.some(e => e.akun === COA.KAS_BANK && e.debit > 0);
+        });
+
+        if (alreadyRecognizedAsCash) {
+          removeJournalByRef(ref);
+          return;
+        }
+
         const entries = [{ akun: COA.KAS_BANK, debit: kas, kredit: 0 }];
         if (pph > 0) entries.push({ akun: COA.PAJAK_DIMUKA, debit: pph, kredit: 0 });
         entries.push({ akun: COA.PIUTANG_USAHA, debit: 0, kredit: sub });
@@ -1496,6 +1508,37 @@
           <button type="button" onclick="saveFirebaseEndpoint(null, 'pull')" class="px-4 py-2 rounded-xl text-xs font-bold bg-aklblue-900 text-white hover:bg-aklblue-800">Simpan &amp; Tarik Data Cloud</button>
         `
       });
+    }
+
+    async function saveFirebaseEndpoint(e, mode = 'pull') {
+      if (e) e.preventDefault();
+      const raw = document.getElementById('inpFirebaseUrl')?.value || '';
+      const normalized = normalizeFirebaseEndpoint(raw);
+      if (!normalized || !normalized.startsWith('https://')) {
+        showToast('Masukkan URL Firebase yang valid (diawali https://).', 'error');
+        return;
+      }
+      activeFirebaseUrl = normalized;
+      try {
+        localStorage.setItem(STORAGE_KEY_FB_URL, activeFirebaseUrl);
+      } catch (err) {}
+      closeModal();
+      if (mode === 'push') {
+        const ok = await pushStateToFirebase();
+        showToast(ok ? 'Data lokal berhasil dikirim ke Firebase!' : 'Gagal mengirim ke Firebase.', ok ? 'success' : 'error');
+      } else {
+        await pullStateFromFirebase(true);
+      }
+    }
+
+    function resetFirebaseUrlToDefault() {
+      const inp = document.getElementById('inpFirebaseUrl');
+      if (inp) inp.value = HARDCODED_FIREBASE_URL;
+      activeFirebaseUrl = HARDCODED_FIREBASE_URL;
+      try {
+        localStorage.removeItem(STORAGE_KEY_FB_URL);
+      } catch (err) {}
+      showToast('URL dikembalikan ke endpoint default AKL.', 'info');
     }
 
     function openDriverLoginModal() {
@@ -1940,9 +1983,22 @@
       const totalOpex = bebanGaji + bebanOps + bebanSewaKantor + bebanSusut + bebanLain;
       const netProfit = grossProfit - totalOpex;
 
-      const piutangPelanggan = (appState.invoices || []).filter(i => i.status !== 'Lunas').reduce((s, i) => s + parseNumber(i.totalTagihan), 0);
+      // Compute Piutang Pelanggan from both unpaid Invoices AND unbilled/unpaid Normal bookings
+      const unpaidInvoicesTotal = (appState.invoices || []).filter(i => i.status !== 'Lunas').reduce((s, i) => s + parseNumber(i.totalTagihan), 0);
+      const unbilledUnpaidTotal = (appState.bookings || []).filter(b => {
+        const isCash = b.skemaInvoice === 'Cash to Cash' || String(b.noInvoice || '').toUpperCase() === 'CASH TO CASH';
+        const isPaid = Boolean(b.tglBayar && b.tglBayar !== '-');
+        const hasInv = Boolean(b.noInvoice && b.noInvoice !== '-');
+        return !isCash && !isPaid && !hasInv;
+      }).reduce((s, b) => s + parseNumber(b.totalSelling), 0);
+      const piutangPelanggan = unpaidInvoicesTotal + unbilledUnpaidTotal;
+
       const utangVendorVM = (appState.bookings || []).filter(b => b.idAsset === 'VM' && !b.vmPaidDate).reduce((s, b) => s + parseNumber(b.totalBuying), 0);
-      const belumInvoiceList = (appState.bookings || []).filter(b => b.skemaInvoice !== 'Cash to Cash' && (!b.noInvoice || b.noInvoice === '-'));
+      const belumInvoiceList = (appState.bookings || []).filter(b => {
+        const isCash = b.skemaInvoice === 'Cash to Cash' || String(b.noInvoice || '').toUpperCase() === 'CASH TO CASH';
+        const isPaid = Boolean(b.tglBayar && b.tglBayar !== '-');
+        return !isCash && !isPaid && (!b.noInvoice || b.noInvoice === '-');
+      });
       const totalBelumInvoice = belumInvoiceList.reduce((s, b) => s + parseNumber(b.totalSelling), 0);
 
       return `
@@ -2090,7 +2146,7 @@
       const list = (appState.bookings || []).filter(b => {
         if (!matchesPeriod(b.tanggal)) return false;
         if (bookingAssetFilter !== 'ALL' && b.idAsset !== bookingAssetFilter) return false;
-        if (bookingInvFilter === 'UNBILLED' && (b.skemaInvoice === 'Cash to Cash' || (b.noInvoice && b.noInvoice !== '-'))) return false;
+        if (bookingInvFilter === 'UNBILLED' && (b.skemaInvoice === 'Cash to Cash' || Boolean(b.tglBayar && b.tglBayar !== '-') || (b.noInvoice && b.noInvoice !== '-'))) return false;
         if (!q) return true;
         return [b.idbooking, b.konsumen, b.nopol, b.origin, b.destinasi, b.nomorSuratJalan, b.noInvoice].some(v => String(v || '').toLowerCase().includes(q));
       });
@@ -2318,10 +2374,17 @@
         raw.nominalPembayaran = 0;
       }
       const existingIdx = raw.id ? appState.bookings.findIndex(x => x.id === raw.id) : -1;
-      if (existingIdx >= 0 && raw.skemaInvoice === 'Normal') {
-        raw.noInvoice = appState.bookings[existingIdx].noInvoice;
-        raw.tglInv = appState.bookings[existingIdx].tglInv;
-        raw.tglJto = appState.bookings[existingIdx].tglJto;
+      if (existingIdx >= 0) {
+        const prev = appState.bookings[existingIdx];
+        if (raw.skemaInvoice === 'Normal') {
+          raw.noInvoice = prev.noInvoice;
+          raw.tglInv = prev.tglInv;
+          raw.tglJto = prev.tglJto;
+          raw.tglBayar = prev.tglBayar;
+          raw.nominalPembayaran = prev.nominalPembayaran;
+        }
+        raw.vmPaidDate = prev.vmPaidDate;
+        raw.vmPaidAmount = prev.vmPaidAmount;
       }
       const built = buildBookingRecord(raw);
       if (existingIdx >= 0) appState.bookings[existingIdx] = built;
@@ -2411,7 +2474,7 @@
     }
 
     function openCreateInvoiceModal() {
-      const unbilled = (appState.bookings || []).filter(b => b.skemaInvoice !== 'Cash to Cash' && (!b.noInvoice || b.noInvoice === '-'));
+      const unbilled = (appState.bookings || []).filter(b => b.skemaInvoice !== 'Cash to Cash' && !b.tglBayar && (!b.noInvoice || b.noInvoice === '-'));
       if (unbilled.length === 0) {
         showToast('Tidak ada booking berstatus Normal yang belum ditagih.', 'warning');
         return;
@@ -2454,7 +2517,7 @@
     function renderInvoiceOrderChecklist(cust) {
       const wrap = document.getElementById('invChecklistWrap');
       if (!wrap) return;
-      const list = (appState.bookings || []).filter(b => b.konsumen === cust && b.skemaInvoice !== 'Cash to Cash' && (!b.noInvoice || b.noInvoice === '-'));
+      const list = (appState.bookings || []).filter(b => b.konsumen === cust && b.skemaInvoice !== 'Cash to Cash' && !b.tglBayar && (!b.noInvoice || b.noInvoice === '-'));
       wrap.innerHTML = list.map(b => `
         <label class="flex items-center justify-between p-3 hover:bg-ivory-50 cursor-pointer">
           <span class="flex items-center gap-2">
@@ -2884,7 +2947,6 @@
       const aktivaNet = Math.max(0, (ledger[COA.AKTIVA_TETAP] || 0) + (ledger[COA.AKUM_PENYUSUTAN] || 0));
       const totalAktiva = kas + piutang + aktivaNet;
       const hutangVm = Math.abs(Math.min(0, ledger[COA.HUTANG_VENDOR_VM] || 0));
-      const modal = Math.abs(Math.min(0, ledger[COA.MODAL_AWAL] || 0));
 
       return `
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
@@ -2945,36 +3007,158 @@
           const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
           const ws = wb.Sheets[wb.SheetNames.includes('DATA MASTER') ? 'DATA MASTER' : wb.SheetNames[0]];
           const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+          // Locate header row dynamically if row 0 is a title banner
+          let headerIdx = 0;
+          for (let i = 0; i < Math.min(10, aoa.length); i++) {
+            const line = aoa[i].map(c => String(c || '').toLowerCase()).join('|');
+            if (line.includes('idbooking') || line.includes('konsumen')) {
+              headerIdx = i;
+              break;
+            }
+          }
+
           let count = 0;
-          for (let r = 1; r < aoa.length; r++) {
+          let autoPaidCount = 0;
+          const invoiceGroups = {};
+
+          for (let r = headerIdx + 1; r < aoa.length; r++) {
             const row = aoa[r];
-            if (!row[0] && !row[2]) continue;
+            if (!row || (!row[0] && !row[2])) continue;
+            const rawId = String(row[0] || '').trim();
+            const rawKonsumen = String(row[2] || '').trim();
+            if (!rawId && !rawKonsumen) continue;
+
             const tgl = parseFlexibleDate(row[1]) || getTodayISO();
             const tglBayar = parseFlexibleDate(row[31]);
-            const noInv = String(row[28] || '').trim();
+            const rawNoInv = String(row[28] || '').trim();
+            const cleanNoInv = (rawNoInv === '-' || rawNoInv === '') ? '' : rawNoInv;
+            const isCashToCash = cleanNoInv.toUpperCase() === 'CASH TO CASH';
+            const isPaid = Boolean(tglBayar && tglBayar !== '-');
+            const isVM = String(row[6] || '').trim().toUpperCase() === 'VM';
+            const statusStr = String(row[39] || '').trim();
+
+            const rawSellingTotal = parseNumber(row[17]);
+            const rawNomBayar = parseNumber(row[32]);
+
             const built = buildBookingRecord({
-              idbooking: String(row[0] || generateBookingID(tgl)).trim(),
-              tanggal: tgl, konsumen: row[2], tipeUnit: row[3], nopol: row[4], idInvestor: row[5],
-              idAsset: String(row[6] || '').toUpperCase() === 'VM' ? 'VM' : 'Organik',
-              origin: row[7], destinasi: row[8], nomorSuratJalan: row[9], namaVendor: row[10], driver: row[11],
-              sellingPokok: row[12], multidropSelling: row[13], helperSelling: row[14], tkbmSelling: row[15], inapSelling: row[16],
-              buyingUJ: row[18], multidropB: row[19], qty: row[20], multidropBuying: row[21], helperBuying: row[22], tkbmBuying: row[23], inapBuying: row[24],
-              skemaInvoice: noInv.toUpperCase() === 'CASH TO CASH' ? 'Cash to Cash' : 'Normal',
-              noInvoice: noInv === '-' ? '' : noInv,
-              tglInv: parseFlexibleDate(row[29]), tglJto: parseFlexibleDate(row[30]),
-              tglBayar, nominalPembayaran: row[32] || (tglBayar ? row[17] : 0),
-              namaKapal: row[33], tglMuat: parseFlexibleDate(row[34]), jamMuat: parseFlexibleTime(row[35]),
-              tglBongkar: parseFlexibleDate(row[36]), jamBongkar: parseFlexibleTime(row[37]), status: row[39]
+              idbooking: rawId || generateBookingID(tgl),
+              tanggal: tgl,
+              konsumen: rawKonsumen || 'Customer Umum',
+              tipeUnit: row[3],
+              nopol: row[4],
+              idInvestor: row[5],
+              idAsset: isVM ? 'VM' : 'Organik',
+              origin: row[7],
+              destinasi: row[8],
+              nomorSuratJalan: row[9],
+              namaVendor: row[10],
+              driver: row[11],
+              sellingPokok: row[12],
+              multidropSelling: row[13],
+              helperSelling: row[14],
+              tkbmSelling: row[15],
+              inapSelling: row[16],
+              buyingUJ: row[18],
+              multidropB: row[19],
+              qty: row[20],
+              multidropBuying: row[21],
+              helperBuying: row[22],
+              tkbmBuying: row[23],
+              inapBuying: row[24],
+              skemaInvoice: isCashToCash ? 'Cash to Cash' : 'Normal',
+              noInvoice: cleanNoInv,
+              tglInv: parseFlexibleDate(row[29]),
+              tglJto: parseFlexibleDate(row[30]),
+              tglBayar: isPaid ? tglBayar : '',
+              nominalPembayaran: isPaid ? (rawNomBayar > 0 ? rawNomBayar : rawSellingTotal) : 0,
+              // If order already has Tanggal Bayar or Lunas status, automatically settle VM vendor payable as well
+              vmPaidDate: (isVM && (isPaid || statusStr.toLowerCase().includes('lunas'))) ? (tglBayar || tgl) : '',
+              vmPaidAmount: (isVM && (isPaid || statusStr.toLowerCase().includes('lunas'))) ? parseNumber(row[25]) : 0,
+              namaKapal: row[33],
+              tglMuat: parseFlexibleDate(row[34]),
+              jamMuat: parseFlexibleTime(row[35]),
+              tglBongkar: parseFlexibleDate(row[36]),
+              jamBongkar: parseFlexibleTime(row[37]),
+              status: statusStr
             });
+
+            if (isPaid && built.nominalPembayaran <= 0) {
+              built.nominalPembayaran = built.totalSelling;
+            }
+            if (isVM && built.vmPaidDate && built.vmPaidAmount <= 0) {
+              built.vmPaidAmount = built.totalBuying;
+            }
+
             const idx = appState.bookings.findIndex(x => x.idbooking === built.idbooking);
-            if (idx >= 0) appState.bookings[idx] = built;
-            else appState.bookings.push(built);
+            if (idx >= 0) {
+              built.id = appState.bookings[idx].id;
+              appState.bookings[idx] = built;
+            } else {
+              appState.bookings.push(built);
+            }
+
             syncBookingJournals(built);
             count++;
+            if (isPaid) autoPaidCount++;
+
+            // Group non-Cash-to-Cash invoices into appState.invoices and mark Lunas if Tanggal Bayar exists
+            if (built.noInvoice && !isCashToCash) {
+              if (!invoiceGroups[built.noInvoice]) {
+                invoiceGroups[built.noInvoice] = {
+                  noInvoice: built.noInvoice,
+                  konsumen: built.konsumen,
+                  tglInv: built.tglInv || built.tanggal,
+                  tglJto: built.tglJto || built.tanggal,
+                  bookingIds: [],
+                  subtotalSelling: 0,
+                  tglBayar: '',
+                  nominalPembayaran: 0
+                };
+              }
+              const grp = invoiceGroups[built.noInvoice];
+              grp.bookingIds.push(built.id);
+              grp.subtotalSelling += built.totalSelling;
+              if (isPaid) {
+                grp.tglBayar = built.tglBayar;
+                grp.nominalPembayaran += built.nominalPembayaran;
+              }
+            }
           }
+
+          Object.values(invoiceGroups).forEach(grp => {
+            const isInvLunas = Boolean(grp.tglBayar);
+            const invObj = {
+              id: generateUID('INV'),
+              noInvoice: grp.noInvoice,
+              konsumen: grp.konsumen,
+              tglInv: grp.tglInv,
+              tglJto: grp.tglJto,
+              bookingIds: grp.bookingIds,
+              subtotalSelling: grp.subtotalSelling,
+              ppnPct: 0,
+              ppnNominal: 0,
+              pphPct: 0,
+              pphNominal: 0,
+              totalTagihan: grp.subtotalSelling,
+              status: isInvLunas ? 'Lunas' : 'Belum Lunas',
+              tglBayar: grp.tglBayar,
+              nominalPembayaran: isInvLunas ? (grp.nominalPembayaran || grp.subtotalSelling) : 0
+            };
+
+            const existingInvIdx = (appState.invoices || []).findIndex(i => i.noInvoice === invObj.noInvoice);
+            if (existingInvIdx >= 0) {
+              invObj.id = appState.invoices[existingInvIdx].id;
+              appState.invoices[existingInvIdx] = invObj;
+            } else {
+              appState.invoices.unshift(invObj);
+            }
+            syncInvoiceSettlementJournal(invObj);
+          });
+
           saveState();
           renderCurrentPage();
-          showToast(`Berhasil mengimpor ${count} booking dari Excel.`, 'success');
+          showToast(`Berhasil mengimpor ${count} booking (${autoPaidCount} otomatis LUNAS sesuai tanggal bayar).`, 'success');
         } catch (err) {
           showToast('Gagal impor Excel: ' + err.message, 'error');
         }
@@ -3078,3 +3262,14 @@
   </script>
 </body>
 </html>
+```
+
+Perbaikan logika **Impor Excel** telah diterapkan pada **`index.html`** agar setiap baris transaksi yang sudah memiliki **Tanggal Bayar** otomatis diakui lunas sepenuhnya:
+
+1. **Pelunasan Otomatis Piutang Pelanggan:**
+   - Baris booking yang memiliki **Tanggal Bayar** otomatis membentuk dokumen di modul **Multi-Invoice & PDF** berstatus **Lunas** (dan menjurnal masuk langsung ke `1101 - Kas & Bank Operasional`), sehingga tidak lagi dihitung sebagai *Piutang Pelanggan (Belum Lunas)* di Dashboard maupun Neraca.
+   - Perhitungan indikator *Piutang Pelanggan* pada Dashboard juga telah diselaraskan agar hanya menghitung invoice berstatus **Belum Lunas** dan order berstatus *Normal* yang belum memiliki tanggal bayar.
+2. **Pelunasan Otomatis Hutang Mitra / Vendor (VM):**
+   - Untuk booking unit **VM (Vendor Management)** yang sudah memiliki **Tanggal Bayar** (atau status *Lunas* di Excel), sistem otomatis mengisi `vmPaidDate` & `vmPaidAmount` serta membukukannya ke Kas/Bank sehingga tidak tertinggal sebagai *Utang dengan Mitra / Vendor (VM)*.
+3. **Deteksi Baris Header Otomatis:**
+   - Proses baca Excel kini otomatis mencari baris header (`idbooking` / `Konsumen`) meskipun di bagian atas sheet terdapat judul atau kop laporan.
