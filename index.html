@@ -542,7 +542,6 @@
     let pendingDriverCaptureDate = '';
     let pendingDriverCaptureTime = '';
     let pendingDriverRawPhotoDataUrl = '';
-    let selectedTimestampTemplate = 'corporate3';
     let pendingDriverDraftNotes = '';
     let pendingDriverDraftDriver2Name = '';
     let pendingDriverDraftDriver2Hp = '';
@@ -551,6 +550,118 @@
     let latestGpsCoords = null;
     let activeCameraStream = null;
     let expandedMonitoringWarningTier = null;
+
+    let tableControls = {
+      booking: { q: '', filter: 'ALL', sort: 'newest' },
+      monitoring: { q: '', filter: 'ALL', sort: 'newest' },
+      driverLogs: { q: '', filter: 'ALL', sort: 'newest' },
+      invoice: { q: '', filter: 'ALL', sort: 'newest' },
+      biayaOrder: { q: '', filter: 'ALL', sort: 'newest' },
+      biayaOperasional: { q: '', filter: 'ALL', sort: 'newest' },
+      biayaRutin: { q: '', filter: 'ALL', sort: 'newest' },
+      rentalArmada: { q: '', filter: 'ALL', sort: 'newest' },
+      karyawan: { q: '', filter: 'ALL', sort: 'newest' },
+      aktiva: { q: '', filter: 'ALL', sort: 'newest' },
+      jurnal: { q: '', filter: 'ALL', sort: 'newest' }
+    };
+
+    function updateTableControl(key, prop, value, isDriverPortal = false) {
+      if (!tableControls[key]) tableControls[key] = { q: '', filter: 'ALL', sort: 'newest' };
+      tableControls[key][prop] = value;
+      pageState[key] = 1;
+      if (isDriverPortal) renderDriverPortalView();
+      else renderCurrentPage();
+    }
+
+    function extractRecordTimestampMs(item, indexFallback = 0) {
+      if (!item || typeof item !== 'object') return indexFallback;
+      if (typeof item.timestampMs === 'number' && !isNaN(item.timestampMs) && item.timestampMs > 0) {
+        return item.timestampMs;
+      }
+      const idStr = String(item.id || '');
+      const m = idStr.match(/^[A-Z]+-(\d{13})-/);
+      if (m) return Number(m[1]);
+
+      const dStr = String(item.tanggal || item.inputDate || item.tglInv || item.tglPerolehan || item.tglMulai || '').trim();
+      const tStr = String(item.inputTime || item.captureTime || '00:00').trim();
+      if (dStr && /^\d{4}-\d{2}-\d{2}/.test(dStr)) {
+        const parsed = Date.parse(`${dStr.slice(0, 10)}T${tStr.length === 5 ? tStr + ':00' : '00:00:00'}`);
+        if (!isNaN(parsed)) return parsed + indexFallback;
+      }
+      return indexFallback;
+    }
+
+    function applyFilterAndSort(items, key, { searchFields = [], filterFn = null, getAmount = null, getName = null } = {}) {
+      const list = Array.isArray(items) ? items : [];
+      const ctrl = tableControls[key] || { q: '', filter: 'ALL', sort: 'newest' };
+      const q = String(ctrl.q || '').trim().toLowerCase();
+
+      const indexed = list.map((item, idx) => ({
+        item,
+        idx,
+        ts: extractRecordTimestampMs(item, list.length - idx)
+      }));
+
+      const filtered = indexed.filter(({ item }) => {
+        if (filterFn && ctrl.filter !== 'ALL' && !filterFn(item, ctrl.filter)) return false;
+        if (!q) return true;
+        return searchFields.some(fn => String(fn(item) || '').toLowerCase().includes(q));
+      });
+
+      filtered.sort((a, b) => {
+        switch (ctrl.sort) {
+          case 'oldest':
+            return a.ts !== b.ts ? a.ts - b.ts : b.idx - a.idx;
+          case 'amount_desc':
+            if (getAmount) return getAmount(b.item) - getAmount(a.item);
+            return b.ts - a.ts;
+          case 'amount_asc':
+            if (getAmount) return getAmount(a.item) - getAmount(b.item);
+            return a.ts - b.ts;
+          case 'name_asc':
+            if (getName) return String(getName(a.item) || '').localeCompare(String(getName(b.item) || ''));
+            return b.ts - a.ts;
+          case 'newest':
+          default:
+            return b.ts !== a.ts ? b.ts - a.ts : a.idx - b.idx;
+        }
+      });
+
+      return filtered.map(x => x.item);
+    }
+
+    function renderTableToolbarHtml(key, {
+      placeholder = 'Cari data...',
+      filterOptions = [],
+      sortOptions = [
+        { value: 'newest', label: 'Urutkan: Terbaru' },
+        { value: 'oldest', label: 'Urutkan: Terlama' },
+        { value: 'amount_desc', label: 'Nominal: Terbesar' },
+        { value: 'amount_asc', label: 'Nominal: Terkecil' },
+        { value: 'name_asc', label: 'Nama / Kode: A-Z' }
+      ],
+      isDriverPortal = false
+    } = {}) {
+      const ctrl = tableControls[key] || { q: '', filter: 'ALL', sort: 'newest' };
+      return `
+        <div class="px-4 py-3 bg-ivory-50/90 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div class="relative flex-1 min-w-[200px]">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input type="text" value="${escapeHtml(ctrl.q)}" oninput="updateTableControl('${key}', 'q', this.value, ${isDriverPortal})" placeholder="${escapeHtml(placeholder)}" class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-stone-300 bg-white text-xs focus:ring-2 focus:ring-terracotta-500 outline-hidden" />
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            ${filterOptions.length > 0 ? `
+              <select onchange="updateTableControl('${key}', 'filter', this.value, ${isDriverPortal})" class="px-3 py-1.5 rounded-xl border border-stone-300 bg-white font-semibold text-espresso-900 cursor-pointer">
+                ${filterOptions.map(opt => `<option value="${escapeHtml(opt.value)}" ${ctrl.filter === opt.value ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`).join('')}
+              </select>
+            ` : ''}
+            <select onchange="updateTableControl('${key}', 'sort', this.value, ${isDriverPortal})" class="px-3 py-1.5 rounded-xl border border-stone-300 bg-white font-semibold text-espresso-900 cursor-pointer">
+              ${sortOptions.map(opt => `<option value="${escapeHtml(opt.value)}" ${ctrl.sort === opt.value ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+      `;
+    }
 
     // =========================================================================
     // 2. CORE UTILITIES, STORAGE, FIREBASE SYNC & MODAL HELPERS
@@ -1109,15 +1220,6 @@
       );
     }
 
-    function selectWatermarkTemplate(tpl) {
-      selectedTimestampTemplate = tpl;
-      if (pendingDriverRawPhotoDataUrl) {
-        applyWatermarkToRawImage(pendingDriverRawPhotoDataUrl).then(() => renderDriverPortalView());
-      } else {
-        renderDriverPortalView();
-      }
-    }
-
     function triggerNativeCameraWithGps() {
       requestDriverGpsLocation();
       document.getElementById('driverNativeCamInput')?.click();
@@ -1176,14 +1278,14 @@
       const shell = document.getElementById('driverPortalShell');
       if (!shell || !driverSession) return;
       const bkg = (appState.bookings || []).find(b => b.id === driverSession.bookingId);
-      if (!bkg) {
-        logoutToGateway();
-        return;
-      }
-
-      const myLogs = (appState.monitoringLogs || []).filter(l =>
+      const myLogsRaw = (appState.monitoringLogs || []).filter(l =>
         String(l.nopol || '').toUpperCase() === String(bkg.nopol || '').toUpperCase()
       );
+      const myLogs = applyFilterAndSort(myLogsRaw, 'driverLogs', {
+        searchFields: [l => l.lokasi, l => l.statusTrip, l => l.captureDate],
+        filterFn: (l, f) => l.statusTrip === f,
+        getName: l => l.lokasi
+      });
       const pg = paginateItems(myLogs, 'driverLogs');
 
       shell.innerHTML = `
@@ -1215,37 +1317,6 @@
           <!-- Form Laporan Perjalanan -->
           <div class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-4">
             <div class="font-display font-bold text-espresso-900 text-sm">Kirim Laporan Lokasi &amp; Foto Bukti</div>
-
-            <!-- Template Watermark Selector -->
-            <div class="space-y-1.5">
-              <label class="block font-semibold text-stone-700">Gaya Timestamp Foto</label>
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <button type="button" onclick="selectWatermarkTemplate('corporate3')" class="p-2.5 rounded-xl border text-left cursor-pointer ${selectedTimestampTemplate === 'corporate3' ? 'border-terracotta-600 bg-terracotta-50/60' : 'border-stone-200 bg-white'}">
-                  <div class="flex items-center justify-between">
-                    <span class="font-display font-bold text-espresso-900 text-[11px]">Opsi 12: AKL 3-Blok</span>
-                    ${selectedTimestampTemplate === 'corporate3' ? '<span class="px-1.5 py-0.5 rounded bg-terracotta-600 text-white text-[9px] font-bold">Aktif</span>' : ''}
-                  </div>
-                </button>
-                <button type="button" onclick="selectWatermarkTemplate('classic')" class="p-2.5 rounded-xl border text-left cursor-pointer ${selectedTimestampTemplate === 'classic' ? 'border-terracotta-600 bg-terracotta-50/60' : 'border-stone-200 bg-white'}">
-                  <div class="flex items-center justify-between">
-                    <span class="font-display font-bold text-espresso-900 text-[11px]">Classic Bar</span>
-                    ${selectedTimestampTemplate === 'classic' ? '<span class="px-1.5 py-0.5 rounded bg-terracotta-600 text-white text-[9px] font-bold">Aktif</span>' : ''}
-                  </div>
-                </button>
-                <button type="button" onclick="selectWatermarkTemplate('glass')" class="p-2.5 rounded-xl border text-left cursor-pointer ${selectedTimestampTemplate === 'glass' ? 'border-terracotta-600 bg-terracotta-50/60' : 'border-stone-200 bg-white'}">
-                  <div class="flex items-center justify-between">
-                    <span class="font-display font-bold text-espresso-900 text-[11px]">Glass GPS</span>
-                    ${selectedTimestampTemplate === 'glass' ? '<span class="px-1.5 py-0.5 rounded bg-terracotta-600 text-white text-[9px] font-bold">Aktif</span>' : ''}
-                  </div>
-                </button>
-                <button type="button" onclick="selectWatermarkTemplate('hud')" class="p-2.5 rounded-xl border text-left cursor-pointer ${selectedTimestampTemplate === 'hud' ? 'border-terracotta-600 bg-terracotta-50/60' : 'border-stone-200 bg-white'}">
-                  <div class="flex items-center justify-between">
-                    <span class="font-display font-bold text-espresso-900 text-[11px]">Tactical HUD</span>
-                    ${selectedTimestampTemplate === 'hud' ? '<span class="px-1.5 py-0.5 rounded bg-terracotta-600 text-white text-[9px] font-bold">Aktif</span>' : ''}
-                  </div>
-                </button>
-              </div>
-            </div>
 
             <div class="flex flex-wrap gap-2.5">
               <input type="file" id="driverNativeCamInput" accept="image/*" capture="environment" class="hidden" onchange="handleDriverFileCapture(event)" />
@@ -1304,14 +1375,31 @@
           <!-- Riwayat Kiriman Driver -->
           <div class="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900 text-sm">Riwayat Laporan Terkirim (${myLogs.length})</div>
+            ${renderTableToolbarHtml('driverLogs', {
+              placeholder: 'Cari lokasi atau status...',
+              filterOptions: [
+                { value: 'ALL', label: 'Semua Status' },
+                { value: 'Muat Barang', label: 'Muat Barang' },
+                { value: 'Dalam Perjalanan', label: 'Dalam Perjalanan' },
+                { value: 'Kendala / Servis', label: 'Kendala / Servis' },
+                { value: 'Tiba di Tujuan', label: 'Tiba di Tujuan' },
+                { value: 'Sudah Bongkar', label: 'Sudah Bongkar' }
+              ],
+              sortOptions: [
+                { value: 'newest', label: 'Urutkan: Terbaru' },
+                { value: 'oldest', label: 'Urutkan: Terlama' },
+                { value: 'name_asc', label: 'Lokasi: A-Z' }
+              ],
+              isDriverPortal: true
+            })}
             <div class="divide-y divide-stone-100">
-              ${pg.slice.length === 0 ? `<div class="p-6 text-center text-stone-400">Belum ada laporan yang dikirim untuk armada ini.</div>` : pg.slice.map(l => `
+              ${pg.slice.length === 0 ? `<div class="p-6 text-center text-stone-400">Belum ada laporan yang sesuai untuk armada ini.</div>` : pg.slice.map(l => `
                 <div class="p-4 flex items-center justify-between gap-3">
                   <div>
                     <div class="font-bold text-espresso-900">${escapeHtml(l.lokasi)}</div>
                     <div class="text-[11px] text-stone-500 font-mono">${formatDateDisplay(l.captureDate)} ${escapeHtml(l.captureTime)} WIB &bull; ${escapeHtml(l.statusTrip)}</div>
                   </div>
-                  ${l.photoDataUrl ? `<img src="${l.photoDataUrl}" onclick="openPhotoLightbox('${l.id}')" class="w-14 h-11 object-cover rounded-lg border border-stone-300 cursor-pointer" />` : ''}
+                  ${l.photoDataUrl ? `<img src="${logPhotoSrc(l)}" onclick="openPhotoLightbox('${l.id}')" class="w-14 h-11 object-cover rounded-lg border border-stone-300 cursor-pointer" />` : ''}
                 </div>
               `).join('')}
             </div>
@@ -1322,197 +1410,123 @@
       if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 
+    function logPhotoSrc(l) {
+      return l && l.photoDataUrl ? l.photoDataUrl : '';
+    }
+
+    function fitCanvasText(ctx, text, maxWidth) {
+      const str = String(text || '');
+      if (ctx.measureText(str).width <= maxWidth) return str;
+      let trimmed = str;
+      while (trimmed.length > 3 && ctx.measureText(trimmed + '...').width > maxWidth) {
+        trimmed = trimmed.slice(0, -1);
+      }
+      return trimmed + '...';
+    }
+
     function drawTimestampWatermarkOnCanvas(ctx, w, h, bkg, driverName, driverHp, capDate, capTime, locStr) {
       const canvas = ctx.canvas;
       const nopol = bkg.nopol || driverSession?.nopol || '-';
       const rute = `${bkg.origin || '-'} → ${bkg.destinasi || '-'}`;
       const sj = bkg.nomorSuratJalan || '-';
       const statusTrip = pendingDriverDraftStatus || bkg.status || 'Dalam Perjalanan';
-      const pad = Math.max(14, Math.round(w * 0.022));
 
-      if (selectedTimestampTemplate === 'corporate3') {
-        // OPSI 12: 3-Section Corporate Banner (Jam Terracotta + Armada Navy + Status Hijau)
-        const bannerH = Math.max(84, Math.round(h * 0.175));
-        const bx = pad;
-        const by = h - bannerH - pad;
-        const bw = w - pad * 2;
-        const leftW = Math.max(106, Math.round(bw * 0.17));
-        const rightW = Math.max(104, Math.round(bw * 0.165));
-        const midW = bw - leftW - rightW;
+      // Portrait-adaptive sizing: derive banner height from width (w) and cap to <= 16% of height (h)
+      // so portrait phone photos never produce a tall/stretched timestamp block
+      const isPortrait = h > w;
+      const pad = Math.max(10, Math.round(w * 0.02));
+      const bw = w - pad * 2;
+      const targetBannerH = isPortrait
+        ? Math.round(bw * 0.165)
+        : Math.round(bw * 0.118);
+      const bannerH = Math.max(66, Math.min(targetBannerH, Math.round(h * 0.165)));
+      const bx = pad;
+      const by = h - bannerH - pad;
 
-        ctx.save();
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(bx, by, bw, bannerH, 12);
-        else ctx.rect(bx, by, bw, bannerH);
-        ctx.clip();
+      const leftW = Math.max(76, Math.round(bw * (isPortrait ? 0.21 : 0.17)));
+      const rightW = Math.max(74, Math.round(bw * (isPortrait ? 0.20 : 0.165)));
+      const midW = Math.max(120, bw - leftW - rightW);
 
-        // Section 1: Left Terracotta Time Block (#EA580C)
-        ctx.fillStyle = '#EA580C';
-        ctx.fillRect(bx, by, leftW, bannerH);
+      ctx.save();
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(bx, by, bw, bannerH, Math.max(8, Math.round(bannerH * 0.13)));
+      else ctx.rect(bx, by, bw, bannerH);
+      ctx.clip();
 
-        const fClock = Math.max(20, Math.round(w * 0.032));
-        const fDate = Math.max(10, Math.round(w * 0.014));
-        ctx.fillStyle = '#FFFFFF';
-        ctx.textAlign = 'center';
-        ctx.font = `800 ${fClock}px Inter, sans-serif`;
-        ctx.fillText(capTime, bx + leftW / 2, by + Math.round(bannerH * 0.44));
+      // Section 1: Left Terracotta Time Block (#EA580C)
+      ctx.fillStyle = '#EA580C';
+      ctx.fillRect(bx, by, leftW, bannerH);
 
-        ctx.font = `700 ${fDate}px Inter, sans-serif`;
-        ctx.fillText(formatDateDisplay(capDate), bx + leftW / 2, by + Math.round(bannerH * 0.68));
+      const fClock = Math.max(15, Math.min(Math.round(bannerH * 0.29), Math.round(leftW * 0.26)));
+      const fDate = Math.max(8.5, Math.min(Math.round(bannerH * 0.14), Math.round(leftW * 0.13)));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.font = `800 ${fClock}px Inter, sans-serif`;
+      ctx.fillText(capTime, bx + leftW / 2, by + Math.round(bannerH * 0.42));
 
-        // WIB Badge
-        const badgeW = Math.max(36, Math.round(leftW * 0.46));
-        const badgeH = Math.max(15, Math.round(bannerH * 0.19));
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-        ctx.fillRect(bx + (leftW - badgeW) / 2, by + bannerH - badgeH - 7, badgeW, badgeH);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = `700 ${Math.max(9, Math.round(w * 0.012))}px Inter, sans-serif`;
-        ctx.fillText('WIB', bx + leftW / 2, by + bannerH - 10);
+      ctx.font = `700 ${fDate}px Inter, sans-serif`;
+      ctx.fillText(formatDateDisplay(capDate), bx + leftW / 2, by + Math.round(bannerH * 0.66));
 
-        // Section 2: Middle AKL Navy Details Block (#0F2557)
-        const mx = bx + leftW;
-        ctx.fillStyle = 'rgba(15, 37, 87, 0.94)';
-        ctx.fillRect(mx, by, midW, bannerH);
+      // WIB Pill Badge
+      const badgeW = Math.max(30, Math.round(leftW * 0.48));
+      const badgeH = Math.max(12, Math.round(bannerH * 0.18));
+      const badgeY = by + bannerH - badgeH - Math.max(4, Math.round(bannerH * 0.07));
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      ctx.fillRect(bx + (leftW - badgeW) / 2, badgeY, badgeW, badgeH);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 ${Math.max(8, Math.round(badgeH * 0.68))}px Inter, sans-serif`;
+      ctx.fillText('WIB', bx + leftW / 2, badgeY + badgeH - Math.max(3, Math.round(badgeH * 0.22)));
 
-        ctx.textAlign = 'left';
-        const mPad = Math.max(12, Math.round(w * 0.016));
-        const fCompany = Math.max(10, Math.round(w * 0.014));
-        const fNopol = Math.max(13, Math.round(w * 0.02));
-        const fSub = Math.max(10, Math.round(w * 0.0145));
+      // Section 2: Middle AKL Navy Details Block (#0F2557)
+      const mx = bx + leftW;
+      ctx.fillStyle = 'rgba(15, 37, 87, 0.94)';
+      ctx.fillRect(mx, by, midW, bannerH);
 
-        ctx.fillStyle = '#FDBA74';
-        ctx.font = `800 ${fCompany}px Inter, sans-serif`;
-        ctx.fillText('PT AMANAH KREASI LOGISTIK', mx + mPad, by + 12 + fCompany);
+      ctx.textAlign = 'left';
+      const mPad = Math.max(8, Math.round(midW * 0.032));
+      const innerMidW = Math.max(60, midW - mPad * 2);
+      const fCompany = Math.max(8.5, Math.round(bannerH * 0.125));
+      const fNopol = Math.max(11, Math.round(bannerH * 0.185));
+      const fSub = Math.max(8.5, Math.round(bannerH * 0.13));
 
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = `800 ${fNopol}px Inter, sans-serif`;
-        ctx.fillText(`${nopol}  |  ${rute}`, mx + mPad, by + 17 + fCompany + fNopol);
+      ctx.fillStyle = '#FDBA74';
+      ctx.font = `800 ${fCompany}px Inter, sans-serif`;
+      ctx.fillText(fitCanvasText(ctx, 'PT AMANAH KREASI LOGISTIK', innerMidW), mx + mPad, by + Math.round(bannerH * 0.22));
 
-        ctx.fillStyle = '#E2E8F0';
-        ctx.font = `600 ${fSub}px Inter, sans-serif`;
-        ctx.fillText(`Driver: ${driverName} • SJ: ${sj}`, mx + mPad, by + 22 + fCompany + fNopol + fSub);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `800 ${fNopol}px Inter, sans-serif`;
+      ctx.fillText(fitCanvasText(ctx, `${nopol}  |  ${rute}`, innerMidW), mx + mPad, by + Math.round(bannerH * 0.46));
 
-        ctx.fillStyle = '#93C5FD';
-        ctx.font = `500 ${fSub}px Inter, sans-serif`;
-        ctx.fillText(`Lokasi: ${String(locStr).slice(0, 52)}`, mx + mPad, by + bannerH - 10);
+      ctx.fillStyle = '#E2E8F0';
+      ctx.font = `600 ${fSub}px Inter, sans-serif`;
+      ctx.fillText(fitCanvasText(ctx, `Driver: ${driverName} • SJ: ${sj}`, innerMidW), mx + mPad, by + Math.round(bannerH * 0.68));
 
-        // Section 3: Right Status Badge Block (#059669 / #D97706 / #DC2626)
-        const rx = mx + midW;
-        const stUpper = String(statusTrip).toUpperCase();
-        ctx.fillStyle = stUpper.includes('KENDALA') ? '#DC2626' : (stUpper.includes('MUAT') ? '#1D4ED8' : '#059669');
-        ctx.fillRect(rx, by, rightW, bannerH);
+      ctx.fillStyle = '#93C5FD';
+      ctx.font = `500 ${fSub}px Inter, sans-serif`;
+      ctx.fillText(fitCanvasText(ctx, `Lokasi: ${locStr}`, innerMidW), mx + mPad, by + Math.round(bannerH * 0.89));
 
-        ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-        ctx.font = `700 ${Math.max(9, Math.round(w * 0.012))}px Inter, sans-serif`;
-        ctx.fillText('STATUS', rx + rightW / 2, by + Math.round(bannerH * 0.34));
+      // Section 3: Right Status Badge Block
+      const rx = mx + midW;
+      const stUpper = String(statusTrip).toUpperCase();
+      ctx.fillStyle = stUpper.includes('KENDALA') ? '#DC2626' : (stUpper.includes('MUAT') ? '#1D4ED8' : '#059669');
+      ctx.fillRect(rx, by, rightW, bannerH);
 
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = `800 ${Math.max(10, Math.round(w * 0.0145))}px Inter, sans-serif`;
-        const words = stUpper.split(' ');
-        if (words.length > 1) {
-          ctx.fillText(words[0], rx + rightW / 2, by + Math.round(bannerH * 0.56));
-          ctx.fillText(words.slice(1).join(' '), rx + rightW / 2, by + Math.round(bannerH * 0.76));
-        } else {
-          ctx.fillText(stUpper, rx + rightW / 2, by + Math.round(bannerH * 0.64));
-        }
-        ctx.restore();
-      } else if (selectedTimestampTemplate === 'glass') {
-        // TEMPLATE 2: Glass Card Telemetry (GPS Pro)
-        const cardW = Math.min(w - pad * 2, Math.max(320, Math.round(w * 0.68)));
-        const cardH = Math.max(106, Math.round(h * 0.21));
-        const x = pad;
-        const y = h - cardH - pad;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.font = `700 ${Math.max(8, Math.round(bannerH * 0.115))}px Inter, sans-serif`;
+      ctx.fillText('STATUS', rx + rightW / 2, by + Math.round(bannerH * 0.31));
 
-        ctx.save();
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(x, y, cardW, cardH, 14);
-        else ctx.rect(x, y, cardW, cardH);
-        ctx.fill();
-        ctx.stroke();
-
-        // Accent left strip
-        ctx.fillStyle = '#38BDF8';
-        ctx.fillRect(x + 10, y + 12, 4, cardH - 24);
-
-        const tx = x + 24;
-        const fTitle = Math.max(14, Math.round(w * 0.022));
-        const fSub = Math.max(11, Math.round(w * 0.016));
-
-        ctx.fillStyle = '#38BDF8';
-        ctx.font = `800 ${fTitle}px Inter, sans-serif`;
-        ctx.fillText(`${nopol}  •  ${statusTrip.toUpperCase()}`, tx, y + 14 + fTitle);
-
-        ctx.fillStyle = '#F8FAFC';
-        ctx.font = `600 ${fSub}px Inter, sans-serif`;
-        ctx.fillText(`Rute: ${rute}  |  SJ: ${sj}`, tx, y + 20 + fTitle + fSub);
-        ctx.fillText(`Waktu: ${formatDateDisplay(capDate)} ${capTime} WIB  •  Driver: ${driverName}`, tx, y + 26 + fTitle + fSub * 2);
-
-        ctx.fillStyle = '#A5F3FC';
-        ctx.font = `500 ${fSub}px Inter, sans-serif`;
-        ctx.fillText(`GPS: ${String(locStr).slice(0, 62)}`, tx, y + cardH - 12);
-        ctx.restore();
-      } else if (selectedTimestampTemplate === 'hud') {
-        // TEMPLATE 3: Tactical Corner HUD (Editorial)
-        const fTop = Math.max(11, Math.round(w * 0.016));
-        ctx.fillStyle = 'rgba(18, 16, 14, 0.68)';
-        ctx.fillRect(0, 0, w, fTop + 20);
-        ctx.fillStyle = '#FBBF24';
-        ctx.font = `bold ${fTop}px monospace`;
-        ctx.fillText(`AKL LOGISTIK TELEMETRY  //  SJ: ${sj}`, pad, fTop + 8);
-
-        const hudH = Math.max(82, Math.round(h * 0.17));
-        const hudY = h - hudH - pad;
-        ctx.fillStyle = 'rgba(18, 16, 14, 0.84)';
-        ctx.fillRect(pad, hudY, w - pad * 2, hudH);
-        ctx.fillStyle = '#F59E0B';
-        ctx.fillRect(pad, hudY, 6, hudH);
-
-        const fClock = Math.max(24, Math.round(w * 0.042));
-        ctx.fillStyle = '#FBBF24';
-        ctx.font = `800 ${fClock}px monospace`;
-        ctx.fillText(capTime, pad + 18, hudY + Math.round(hudH * 0.56));
-
-        const fDate = Math.max(11, Math.round(w * 0.015));
-        ctx.fillStyle = '#E7E5E4';
-        ctx.font = `600 ${fDate}px monospace`;
-        ctx.fillText(`${formatDateDisplay(capDate)} WIB`, pad + 18, hudY + hudH - 12);
-
-        const infoX = pad + Math.max(125, Math.round(w * 0.2));
-        const fMain = Math.max(13, Math.round(w * 0.02));
-        const fDet = Math.max(11, Math.round(w * 0.015));
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = `800 ${fMain}px Inter, sans-serif`;
-        ctx.fillText(`${nopol}  |  ${rute}`, infoX, hudY + 14 + fMain);
-
-        ctx.fillStyle = '#D6D3D1';
-        ctx.font = `600 ${fDet}px Inter, sans-serif`;
-        ctx.fillText(`Driver: ${driverName} ${driverHp ? '(' + driverHp + ')' : ''}  •  ${statusTrip}`, infoX, hudY + 20 + fMain + fDet);
-        ctx.fillStyle = '#FDE68A';
-        ctx.fillText(`Lokasi: ${String(locStr).slice(0, 58)}`, infoX, hudY + hudH - 12);
+      ctx.fillStyle = '#FFFFFF';
+      const fStatus = Math.max(8.5, Math.min(Math.round(bannerH * 0.145), Math.round(rightW * 0.135)));
+      ctx.font = `800 ${fStatus}px Inter, sans-serif`;
+      const words = stUpper.split(' ');
+      if (words.length > 1) {
+        ctx.fillText(fitCanvasText(ctx, words[0], rightW - 8), rx + rightW / 2, by + Math.round(bannerH * 0.55));
+        ctx.fillText(fitCanvasText(ctx, words.slice(1).join(' '), rightW - 8), rx + rightW / 2, by + Math.round(bannerH * 0.76));
       } else {
-        // TEMPLATE 1: Classic Dark Bar (AKL Default)
-        const barH = Math.max(72, Math.round(h * 0.15));
-        ctx.fillStyle = 'rgba(18, 16, 14, 0.82)';
-        ctx.fillRect(0, h - barH, w, barH);
-        ctx.fillStyle = '#EA580C';
-        ctx.fillRect(0, h - barH, w, 3);
-
-        const fontLg = Math.max(13, Math.round(w * 0.022));
-        const fontSm = Math.max(11, Math.round(w * 0.016));
-
-        ctx.fillStyle = '#FB923C';
-        ctx.font = `bold ${fontLg}px Inter, sans-serif`;
-        ctx.fillText(`PT AMANAH KREASI LOGISTIK • ${nopol} (${rute})`, pad, h - barH + fontLg + 10);
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = `600 ${fontSm}px Inter, sans-serif`;
-        ctx.fillText(`Waktu: ${formatDateDisplay(capDate)} ${capTime} WIB | Driver: ${driverName} | Status: ${statusTrip}`, pad, h - barH + fontLg + fontSm + 16);
-        ctx.fillText(`Lokasi: ${String(locStr).slice(0, 74)}`, pad, h - 10);
+        ctx.fillText(fitCanvasText(ctx, stUpper, rightW - 8), rx + rightW / 2, by + Math.round(bannerH * 0.64));
       }
+      ctx.restore();
 
       return canvas.toDataURL('image/jpeg', 0.74);
     }
@@ -1627,8 +1641,16 @@
     }
 
     function renderMonitoringView() {
-      const logs = appState.monitoringLogs || [];
+      const rawLogs = appState.monitoringLogs || [];
       const bookings = appState.bookings || [];
+      const logs = applyFilterAndSort(rawLogs, 'monitoring', {
+        searchFields: [
+          l => l.nopol, l => l.nomorSuratJalan, l => l.driverName,
+          l => l.driver2Name, l => l.origin, l => l.destinasi, l => l.lokasi
+        ],
+        filterFn: (l, f) => l.statusTrip === f,
+        getName: l => l.nopol
+      });
       const pg = paginateItems(logs, 'monitoring');
 
       // Group latest booking per Nopol to compute fleet status summary & inactivity warnings
@@ -1821,13 +1843,29 @@
           <div class="bg-white rounded-2xl border border-stone-200/90 shadow-xs overflow-hidden">
             <div class="px-5 py-4 bg-ivory-100/80 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 class="font-display font-bold text-espresso-900 text-base">Tabel Log Monitoring Perjalanan</h3>
+                <h3 class="font-display font-bold text-espresso-900 text-base">Tabel Log Monitoring Perjalanan (${logs.length})</h3>
                 <p class="text-xs text-stone-500">Rekaman real-time lokasi GPS, foto bukti ber-watermark &amp; status armada</p>
               </div>
               <button type="button" onclick="openDriverLoginModal()" class="px-4 py-2 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white text-xs font-bold shadow-xs cursor-pointer transition">
                 + Input via Portal Driver
               </button>
             </div>
+            ${renderTableToolbarHtml('monitoring', {
+              placeholder: 'Cari Nopol, No. SJ, Driver, Rute, atau Lokasi...',
+              filterOptions: [
+                { value: 'ALL', label: 'Semua Status Trip' },
+                { value: 'Muat Barang', label: 'Muat Barang' },
+                { value: 'Dalam Perjalanan', label: 'Dalam Perjalanan' },
+                { value: 'Kendala / Servis', label: 'Kendala / Servis' },
+                { value: 'Tiba di Tujuan', label: 'Tiba di Tujuan' },
+                { value: 'Sudah Bongkar', label: 'Sudah Bongkar' }
+              ],
+              sortOptions: [
+                { value: 'newest', label: 'Urutkan: Terbaru' },
+                { value: 'oldest', label: 'Urutkan: Terlama' },
+                { value: 'name_asc', label: 'Nopol: A-Z' }
+              ]
+            })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left border-collapse">
                 <thead class="bg-espresso-900 text-ivory-50 uppercase text-[11px] tracking-wider border-b border-stone-700">
@@ -2187,7 +2225,15 @@
     }
 
     function renderBookingErpView() {
-      const bookings = appState.bookings || [];
+      const bookings = applyFilterAndSort(appState.bookings || [], 'booking', {
+        searchFields: [
+          b => b.idbooking, b => b.konsumen, b => b.nopol, b => b.origin,
+          b => b.destinasi, b => b.nomorSuratJalan, b => b.driver, b => b.namaVendor
+        ],
+        filterFn: (b, f) => b.idAsset === f,
+        getAmount: b => parseNumber(b.totalSelling),
+        getName: b => b.konsumen
+      });
       const pg = paginateItems(bookings, 'booking');
 
       return `
@@ -2198,6 +2244,21 @@
               + Input Booking Baru
             </button>
           </div>
+          ${renderTableToolbarHtml('booking', {
+            placeholder: 'Cari ID Booking, Konsumen, Nopol, Rute, No. SJ...',
+            filterOptions: [
+              { value: 'ALL', label: 'Semua Sumber Unit' },
+              { value: 'Organik', label: 'Organik' },
+              { value: 'VM', label: 'VM (Vendor)' }
+            ],
+            sortOptions: [
+              { value: 'newest', label: 'Urutkan: Terbaru' },
+              { value: 'oldest', label: 'Urutkan: Terlama' },
+              { value: 'amount_desc', label: 'Selling: Terbesar' },
+              { value: 'amount_asc', label: 'Selling: Terkecil' },
+              { value: 'name_asc', label: 'Konsumen: A-Z' }
+            ]
+          })}
           <div class="overflow-x-auto">
             <table class="w-full text-xs text-left border-collapse">
               <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
@@ -2381,7 +2442,12 @@
     }
 
     function renderInvoiceErpView() {
-      const invoices = appState.invoices || [];
+      const invoices = applyFilterAndSort(appState.invoices || [], 'invoice', {
+        searchFields: [i => i.noInvoice, i => i.konsumen],
+        filterFn: (i, f) => f === 'Lunas' ? i.status === 'Lunas' : i.status !== 'Lunas',
+        getAmount: i => parseNumber(i.totalTagihan),
+        getName: i => i.konsumen
+      });
       const pg = paginateItems(invoices, 'invoice');
       return `
         <div class="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
@@ -2391,6 +2457,21 @@
               + Buat Multi-Invoice
             </button>
           </div>
+          ${renderTableToolbarHtml('invoice', {
+            placeholder: 'Cari No. Invoice atau Konsumen...',
+            filterOptions: [
+              { value: 'ALL', label: 'Semua Status' },
+              { value: 'Belum Lunas', label: 'Belum Lunas' },
+              { value: 'Lunas', label: 'Lunas' }
+            ],
+            sortOptions: [
+              { value: 'newest', label: 'Urutkan: Terbaru' },
+              { value: 'oldest', label: 'Urutkan: Terlama' },
+              { value: 'amount_desc', label: 'Tagihan: Terbesar' },
+              { value: 'amount_asc', label: 'Tagihan: Terkecil' },
+              { value: 'name_asc', label: 'Konsumen: A-Z' }
+            ]
+          })}
           <div class="overflow-x-auto">
             <table class="w-full text-xs text-left border-collapse">
               <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
@@ -2777,11 +2858,33 @@
     }
 
     function renderBiayaOrderErpView() {
-      const vmBookings = (appState.bookings || []).filter(b => b.idAsset === 'VM');
+      const rawVm = (appState.bookings || []).filter(b => b.idAsset === 'VM');
+      const vmBookings = applyFilterAndSort(rawVm, 'biayaOrder', {
+        searchFields: [b => b.idbooking, b => b.namaVendor, b => b.nopol],
+        filterFn: (b, f) => (b.vendorPayStatus || 'Belum Dibayar') === f,
+        getAmount: b => parseNumber(b.totalBuying),
+        getName: b => b.namaVendor
+      });
       const pg = paginateItems(vmBookings, 'biayaOrder');
       return `
         <div class="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
-          <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900 text-sm">Pembayaran Vendor (VM) — Lunas / DP 70% / Pelunasan 30%</div>
+          <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900 text-sm">Pembayaran Vendor (VM) — Lunas / DP 70% / Pelunasan 30% (${vmBookings.length})</div>
+          ${renderTableToolbarHtml('biayaOrder', {
+            placeholder: 'Cari ID Booking, Nama Vendor, atau Nopol...',
+            filterOptions: [
+              { value: 'ALL', label: 'Semua Status Bayar' },
+              { value: 'Belum Dibayar', label: 'Belum Dibayar' },
+              { value: 'DP 70%', label: 'DP 70%' },
+              { value: 'Lunas', label: 'Lunas' }
+            ],
+            sortOptions: [
+              { value: 'newest', label: 'Urutkan: Terbaru' },
+              { value: 'oldest', label: 'Urutkan: Terlama' },
+              { value: 'amount_desc', label: 'Tagihan VM: Terbesar' },
+              { value: 'amount_asc', label: 'Tagihan VM: Terkecil' },
+              { value: 'name_asc', label: 'Vendor: A-Z' }
+            ]
+          })}
           <div class="overflow-x-auto">
             <table class="w-full text-xs text-left border-collapse">
               <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
@@ -2834,7 +2937,12 @@
 
     // 5A. BIAYA OPERASIONAL
     function renderBiayaOperasionalErpView() {
-      const list = appState.biayaOperasional || [];
+      const list = applyFilterAndSort(appState.biayaOperasional || [], 'biayaOperasional', {
+        searchFields: [x => x.keterangan, x => x.akunBeban],
+        filterFn: (x, f) => x.akunBeban === f,
+        getAmount: x => parseNumber(x.nominal),
+        getName: x => x.keterangan
+      });
       const pg = paginateItems(list, 'biayaOperasional');
       const total = list.reduce((s, x) => s + parseNumber(x.nominal), 0);
       return `
@@ -2856,9 +2964,17 @@
 
           <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-stone-200 flex items-center justify-between">
-              <span class="font-display font-bold text-espresso-900 text-sm">Riwayat Biaya Operasional</span>
+              <span class="font-display font-bold text-espresso-900 text-sm">Riwayat Biaya Operasional (${list.length})</span>
               <span class="font-mono font-bold text-rose-700 text-xs">Total: ${formatRupiah(total)}</span>
             </div>
+            ${renderTableToolbarHtml('biayaOperasional', {
+              placeholder: 'Cari keterangan pengeluaran...',
+              filterOptions: [
+                { value: 'ALL', label: 'Semua Akun Beban' },
+                { value: COA.BEBAN_OPERASIONAL, label: 'Beban Operasional Kantor' },
+                { value: COA.BEBAN_LAIN, label: 'Beban Administrasi & Lainnya' }
+              ]
+            })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
@@ -2975,9 +3091,14 @@
 
     // 5B. BIAYA RUTIN BULANAN
     function renderBiayaRutinErpView() {
-      const list = appState.biayaRutin || [];
-      const pg = paginateItems(list, 'biayaRutin');
       const curPeriod = getTodayISO().slice(0, 7);
+      const list = applyFilterAndSort(appState.biayaRutin || [], 'biayaRutin', {
+        searchFields: [r => r.nama, r => r.akunBeban],
+        filterFn: (r, f) => f === 'POSTED' ? r.lastPostedPeriod === curPeriod : r.lastPostedPeriod !== curPeriod,
+        getAmount: r => parseNumber(r.nominal),
+        getName: r => r.nama
+      });
+      const pg = paginateItems(list, 'biayaRutin');
       return `
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <form onsubmit="addErpBiayaRutin(event)" class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-3.5 text-xs h-fit">
@@ -2999,6 +3120,14 @@
 
           <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900 text-sm">Daftar Biaya Rutin Bulanan (Periode: ${curPeriod})</div>
+            ${renderTableToolbarHtml('biayaRutin', {
+              placeholder: 'Cari nama biaya rutin...',
+              filterOptions: [
+                { value: 'ALL', label: 'Semua Status Posting' },
+                { value: 'UNPOSTED', label: 'Belum Posting Bulan Ini' },
+                { value: 'POSTED', label: 'Sudah Terposting' }
+              ]
+            })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
@@ -3116,7 +3245,11 @@
 
     // 5C. RENTAL ARMADA BULANAN
     function renderRentalArmadaErpView() {
-      const list = appState.rentalArmada || [];
+      const list = applyFilterAndSort(appState.rentalArmada || [], 'rentalArmada', {
+        searchFields: [a => a.nopol, a => a.kode, a => a.tipeUnit, a => a.mitra],
+        getAmount: a => parseNumber(a.sewaBulanan),
+        getName: a => a.nopol
+      });
       const pg = paginateItems(list, 'rentalArmada');
       return `
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -3138,6 +3271,16 @@
 
           <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900 text-sm">Daftar Armada Rental Bulanan (${list.length})</div>
+            ${renderTableToolbarHtml('rentalArmada', {
+              placeholder: 'Cari Nopol, Kode, Tipe Unit, atau Mitra...',
+              sortOptions: [
+                { value: 'newest', label: 'Urutkan: Terbaru' },
+                { value: 'oldest', label: 'Urutkan: Terlama' },
+                { value: 'amount_desc', label: 'Sewa: Terbesar' },
+                { value: 'amount_asc', label: 'Sewa: Terkecil' },
+                { value: 'name_asc', label: 'Nopol: A-Z' }
+              ]
+            })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
@@ -3253,7 +3396,12 @@
 
     // 5D. DATA KARYAWAN & GAJI
     function renderKaryawanErpView() {
-      const list = appState.karyawan || [];
+      const list = applyFilterAndSort(appState.karyawan || [], 'karyawan', {
+        searchFields: [k => k.nik, k => k.nama, k => k.jabatan],
+        filterFn: (k, f) => k.statusKontrak === f,
+        getAmount: k => parseNumber(k.gajiBulanan),
+        getName: k => k.nama
+      });
       const pg = paginateItems(list, 'karyawan');
       const totalGaji = list.reduce((s, k) => s + parseNumber(k.gajiBulanan), 0);
       return `
@@ -3282,11 +3430,26 @@
           <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div class="font-display font-bold text-espresso-900 text-sm">Data Karyawan &amp; Payroll</div>
+                <div class="font-display font-bold text-espresso-900 text-sm">Data Karyawan &amp; Payroll (${list.length})</div>
                 <div class="text-[11px] text-stone-500">Total Beban Gaji: <strong>${formatRupiah(totalGaji)}</strong> / bulan</div>
               </div>
               ${list.length > 0 ? `<button type="button" onclick="postErpAllPayroll()" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">Posting Gaji Bulan Ini</button>` : ''}
             </div>
+            ${renderTableToolbarHtml('karyawan', {
+              placeholder: 'Cari NIK, Nama, atau Jabatan...',
+              filterOptions: [
+                { value: 'ALL', label: 'Semua Status Kontrak' },
+                { value: 'PKWT (Kontrak)', label: 'PKWT (Kontrak)' },
+                { value: 'PKWTT (Tetap)', label: 'PKWTT (Tetap)' }
+              ],
+              sortOptions: [
+                { value: 'newest', label: 'Urutkan: Terbaru' },
+                { value: 'oldest', label: 'Urutkan: Terlama' },
+                { value: 'amount_desc', label: 'Gaji: Terbesar' },
+                { value: 'amount_asc', label: 'Gaji: Terkecil' },
+                { value: 'name_asc', label: 'Nama: A-Z' }
+              ]
+            })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
@@ -3404,7 +3567,11 @@
 
     // 5E. DAFTAR AKTIVA TETAP
     function renderAktivaErpView() {
-      const list = appState.aktiva || [];
+      const list = applyFilterAndSort(appState.aktiva || [], 'aktiva', {
+        searchFields: [a => a.kode, a => a.nama],
+        getAmount: a => parseNumber(a.hargaPerolehan),
+        getName: a => a.nama
+      });
       const pg = paginateItems(list, 'aktiva');
       return `
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -3425,6 +3592,16 @@
 
           <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
             <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900 text-sm">Daftar Aktiva Tetap &amp; Penyusutan (${list.length})</div>
+            ${renderTableToolbarHtml('aktiva', {
+              placeholder: 'Cari kode atau nama aktiva...',
+              sortOptions: [
+                { value: 'newest', label: 'Urutkan: Terbaru' },
+                { value: 'oldest', label: 'Urutkan: Terlama' },
+                { value: 'amount_desc', label: 'Nilai Aset: Terbesar' },
+                { value: 'amount_asc', label: 'Nilai Aset: Terkecil' },
+                { value: 'name_asc', label: 'Nama Aset: A-Z' }
+              ]
+            })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
@@ -3562,10 +3739,17 @@
 
     // 5F. JURNAL UMUM OTOMATIS
     function renderJurnalErpView() {
-      const journals = appState.jurnal || [];
-      const pg = paginateItems(journals, 'jurnal');
+      const allJournals = appState.jurnal || [];
       let totD = 0, totK = 0;
-      journals.forEach(j => (j.entries || []).forEach(e => { totD += parseNumber(e.debit); totK += parseNumber(e.kredit); }));
+      allJournals.forEach(j => (j.entries || []).forEach(e => { totD += parseNumber(e.debit); totK += parseNumber(e.kredit); }));
+
+      const journals = applyFilterAndSort(allJournals, 'jurnal', {
+        searchFields: [j => j.ref, j => j.keterangan, j => (j.entries || []).map(e => e.akun).join(' ')],
+        filterFn: (j, f) => (j.entries || []).some(e => e.akun === f),
+        getAmount: j => (j.entries || []).reduce((s, e) => s + parseNumber(e.debit), 0),
+        getName: j => j.ref
+      });
+      const pg = paginateItems(journals, 'jurnal');
 
       return `
         <div class="space-y-4">
@@ -3580,6 +3764,20 @@
           </div>
 
           <div class="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+            ${renderTableToolbarHtml('jurnal', {
+              placeholder: 'Cari No. Ref, Keterangan, atau Nama Akun...',
+              filterOptions: [
+                { value: 'ALL', label: 'Semua Akun (COA)' },
+                ...Object.values(COA).map(acc => ({ value: acc, label: acc }))
+              ],
+              sortOptions: [
+                { value: 'newest', label: 'Urutkan: Terbaru' },
+                { value: 'oldest', label: 'Urutkan: Terlama' },
+                { value: 'amount_desc', label: 'Nominal: Terbesar' },
+                { value: 'amount_asc', label: 'Nominal: Terkecil' },
+                { value: 'name_asc', label: 'Referensi: A-Z' }
+              ]
+            })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left border-collapse">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
