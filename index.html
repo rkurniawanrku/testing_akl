@@ -743,9 +743,12 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const cloudData = await res.json();
         if (cloudData && typeof cloudData === 'object') {
-          const remoteTs = cloudData._updatedAt || 0;
+          const payload = (cloudData.data && typeof cloudData.data === 'object' && !Array.isArray(cloudData.data))
+            ? cloudData.data
+            : cloudData;
+          const remoteTs = payload._updatedAt || cloudData._updatedAt || 0;
           if (remoteTs >= lastCloudTimestamp || (appState.bookings || []).length === 0) {
-            appState = Object.assign({}, DEFAULT_STATE, cloudData);
+            appState = normalizeAppState(payload);
             lastCloudTimestamp = remoteTs || Date.now();
             localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
             updateSidebarBadges();
@@ -764,6 +767,27 @@
       } finally {
         isSyncingCloud = false;
       }
+    }
+
+    function normalizeAppState(rawObj) {
+      const base = JSON.parse(JSON.stringify(DEFAULT_STATE));
+      if (!rawObj || typeof rawObj !== 'object') return base;
+      const src = (rawObj.data && typeof rawObj.data === 'object' && !Array.isArray(rawObj.data))
+        ? rawObj.data
+        : ((rawObj.state && typeof rawObj.state === 'object' && !Array.isArray(rawObj.state)) ? rawObj.state : rawObj);
+
+      const merged = Object.assign({}, base, src);
+      merged.company = Object.assign({}, base.company, src.company || {});
+      merged.bookings = Array.isArray(src.bookings) ? src.bookings : [];
+      merged.monitoringLogs = Array.isArray(src.monitoringLogs) ? src.monitoringLogs : [];
+      merged.invoices = Array.isArray(src.invoices) ? src.invoices : [];
+      merged.biayaOperasional = Array.isArray(src.biayaOperasional) ? src.biayaOperasional : [];
+      merged.biayaRutin = Array.isArray(src.biayaRutin) ? src.biayaRutin : [];
+      merged.rentalArmada = Array.isArray(src.rentalArmada) ? src.rentalArmada : [];
+      merged.karyawan = Array.isArray(src.karyawan) ? src.karyawan : [];
+      merged.aktiva = Array.isArray(src.aktiva) ? src.aktiva : [];
+      merged.jurnal = Array.isArray(src.jurnal) ? src.jurnal : [];
+      return merged;
     }
 
     function saveState() {
@@ -1903,12 +1927,32 @@
       reader.onload = (ev) => {
         try {
           const parsed = JSON.parse(ev.target.result);
-          appState = Object.assign({}, DEFAULT_STATE, parsed);
+          const normalized = normalizeAppState(parsed);
+          const totalRecords =
+            normalized.bookings.length +
+            normalized.invoices.length +
+            normalized.monitoringLogs.length +
+            normalized.biayaOperasional.length +
+            normalized.biayaRutin.length +
+            normalized.rentalArmada.length +
+            normalized.karyawan.length +
+            normalized.aktiva.length +
+            normalized.jurnal.length;
+
+          if (totalRecords === 0 && !parsed.bookings && !parsed.data && !parsed.state) {
+            showToast('File JSON tidak berisi struktur data AKL ERP yang valid.', 'error');
+            return;
+          }
+
+          appState = normalized;
+          Object.keys(pageState).forEach(k => { pageState[k] = 1; });
           saveState();
+          updateSidebarBadges();
           renderCurrentPage();
-          showToast('Restore data JSON berhasil.', 'success');
+          showToast(`Restore berhasil: ${normalized.bookings.length} booking, ${normalized.invoices.length} invoice, ${normalized.monitoringLogs.length} log monitoring dipulihkan.`, 'success');
         } catch (err) {
-          showToast('File JSON tidak valid.', 'error');
+          console.error('Restore JSON error:', err);
+          showToast('File JSON tidak valid atau rusak.', 'error');
         }
       };
       reader.readAsText(file);
