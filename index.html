@@ -1868,58 +1868,58 @@
             })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left border-collapse">
-                <thead class="bg-espresso-900 text-ivory-50 uppercase text-[11px] tracking-wider border-b border-stone-700">
+                <thead class="bg-espresso-900 text-ivory-50 uppercase text-[10px] tracking-wider border-b border-stone-700">
                   <tr>
-                    <th class="py-3.5 px-4">NO</th>
-                    <th class="py-3.5 px-4">WAKTU INPUT</th>
-                    <th class="py-3.5 px-4">WAKTU TIMESTAMP</th>
-                    <th class="py-3.5 px-4">NOMOR POLISI</th>
-                    <th class="py-3.5 px-4">NO. SURAT JALAN / DO</th>
-                    <th class="py-3.5 px-4">DRIVER 1</th>
-                    <th class="py-3.5 px-4">DRIVER 2</th>
-                    <th class="py-3.5 px-4">RUTE (ASAL &rarr; TUJUAN)</th>
-                    <th class="py-3.5 px-4">LOKASI &amp; STATUS</th>
-                    <th class="py-3.5 px-4 text-right">FOTO BUKTI</th>
+                    <th class="py-2.5 px-3">NO</th>
+                    <th class="py-2.5 px-3">WAKTU INPUT</th>
+                    <th class="py-2.5 px-3">WAKTU TIMESTAMP</th>
+                    <th class="py-2.5 px-3">NOMOR POLISI</th>
+                    <th class="py-2.5 px-3">NO. SURAT JALAN / DO</th>
+                    <th class="py-2.5 px-3">DRIVER 1</th>
+                    <th class="py-2.5 px-3">DRIVER 2</th>
+                    <th class="py-2.5 px-3">RUTE (ASAL &rarr; TUJUAN)</th>
+                    <th class="py-2.5 px-3">LOKASI &amp; STATUS</th>
+                    <th class="py-2.5 px-3 text-right">FOTO BUKTI</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-stone-200/80">
                   ${pg.slice.length === 0 ? `
-                    <tr><td colspan="10" class="py-10 text-center text-stone-400">Belum ada laporan monitoring perjalanan dari driver.</td></tr>
+                    <tr><td colspan="10" class="py-8 text-center text-stone-400">Belum ada laporan monitoring perjalanan dari driver.</td></tr>
                   ` : pg.slice.map((log, idx) => {
                     const d2Name = log.driver2Name && log.driver2Name !== '-' ? log.driver2Name : (log.driver2 && log.driver2 !== '-' ? log.driver2 : '-');
                     const d2Hp = log.driver2Hp || '';
                     return `
                       <tr class="hover:bg-ivory-50 transition">
-                        <td class="py-3.5 px-4 text-stone-500 font-mono">${pg.startNum + idx}</td>
-                        <td class="py-3.5 px-4 whitespace-nowrap text-stone-700 font-mono">${formatDateDisplay(log.inputDate)} &bull; ${escapeHtml(log.inputTime)}</td>
-                        <td class="py-3.5 px-4 whitespace-nowrap text-terracotta-700 font-bold font-mono">${formatDateDisplay(log.captureDate)} &bull; ${escapeHtml(log.captureTime)}</td>
-                        <td class="py-3.5 px-4 whitespace-nowrap font-extrabold text-espresso-900 tracking-wide">${escapeHtml(log.nopol)}</td>
-                        <td class="py-3.5 px-4 whitespace-nowrap">
-                          <span class="px-2.5 py-1 rounded-lg bg-terracotta-50 border border-terracotta-200 text-terracotta-800 font-mono font-semibold text-[11px]">${escapeHtml(log.nomorSuratJalan || '-')}</span>
+                        <td class="py-2 px-3 text-stone-500 font-mono">${pg.startNum + idx}</td>
+                        <td class="py-2 px-3 whitespace-nowrap text-stone-700 font-mono text-[11px]">${formatDateDisplay(log.inputDate)} &bull; ${escapeHtml(log.inputTime)}</td>
+                        <td class="py-2 px-3 whitespace-nowrap text-terracotta-700 font-bold font-mono text-[11px]">${formatDateDisplay(log.captureDate)} &bull; ${escapeHtml(log.captureTime)}</td>
+                        <td class="py-2 px-3 whitespace-nowrap font-extrabold text-espresso-900 tracking-wide">${escapeHtml(log.nopol)}</td>
+                        <td class="py-2 px-3 whitespace-nowrap">
+                          <span class="px-2 py-0.5 rounded-md bg-terracotta-50 border border-terracotta-200 text-terracotta-800 font-mono font-semibold text-[10px]">${escapeHtml(log.nomorSuratJalan || '-')}</span>
                         </td>
-                        <td class="py-3.5 px-4">
-                          <div class="font-bold text-espresso-900">${escapeHtml(log.driverName)}</div>
-                          <div class="text-[11px] text-stone-500 font-mono">${escapeHtml(log.driverHp)}</div>
+                        <td class="py-2 px-3 whitespace-nowrap">
+                          <span class="font-bold text-espresso-900">${escapeHtml(log.driverName)}</span>
+                          <span class="text-[10px] text-stone-500 font-mono block leading-tight">${escapeHtml(log.driverHp)}</span>
                         </td>
-                        <td class="py-3.5 px-4">
-                          <div class="font-semibold text-espresso-900">${escapeHtml(d2Name)}</div>
-                          ${d2Hp ? `<div class="text-[11px] text-stone-500 font-mono">${escapeHtml(d2Hp)}</div>` : ''}
+                        <td class="py-2 px-3 whitespace-nowrap">
+                          <span class="font-semibold text-espresso-900">${escapeHtml(d2Name)}</span>
+                          ${d2Hp ? `<span class="text-[10px] text-stone-500 font-mono block leading-tight">${escapeHtml(d2Hp)}</span>` : ''}
                         </td>
-                        <td class="py-3.5 px-4 whitespace-nowrap font-semibold text-espresso-900">${escapeHtml(log.origin)} <span class="text-terracotta-600">&rarr;</span> ${escapeHtml(log.destinasi)}</td>
-                        <td class="py-3.5 px-4">
-                          <div class="font-semibold text-espresso-900">${escapeHtml(log.lokasi)}</div>
-                          <span class="inline-block mt-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${getTripStatusBadgeClass(log.statusTrip)}">${escapeHtml(log.statusTrip || 'Dalam Perjalanan')}</span>
+                        <td class="py-2 px-3 whitespace-nowrap font-semibold text-espresso-900">${escapeHtml(log.origin)} <span class="text-terracotta-600">&rarr;</span> ${escapeHtml(log.destinasi)}</td>
+                        <td class="py-2 px-3">
+                          <div class="font-semibold text-espresso-900 leading-tight">${escapeHtml(log.lokasi)}</div>
+                          <span class="inline-block mt-0.5 px-2 py-0.5 rounded-full border text-[10px] font-bold leading-none ${getTripStatusBadgeClass(log.statusTrip)}">${escapeHtml(log.statusTrip || 'Dalam Perjalanan')}</span>
                         </td>
-                        <td class="py-3.5 px-4 text-right whitespace-nowrap">
-                          <div class="inline-flex items-center justify-end gap-1.5">
+                        <td class="py-2 px-3 text-right whitespace-nowrap">
+                          <div class="inline-flex items-center justify-end gap-1">
                             ${log.photoDataUrl ? `
-                              <button type="button" onclick="openPhotoLightbox('${log.id}')" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-ivory-100 hover:bg-terracotta-50 border border-stone-300 hover:border-terracotta-300 text-espresso-900 font-semibold text-[11px] cursor-pointer transition">
-                                <img src="${log.photoDataUrl}" alt="Thumb" class="w-6 h-5 object-cover rounded" />
+                              <button type="button" onclick="openPhotoLightbox('${log.id}')" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-ivory-100 hover:bg-terracotta-50 border border-stone-300 hover:border-terracotta-300 text-espresso-900 font-semibold text-[10px] cursor-pointer transition">
+                                <img src="${log.photoDataUrl}" alt="Thumb" class="w-5 h-4 object-cover rounded" />
                                 <span>Foto</span>
                               </button>
                             ` : '<span class="text-stone-400 text-[11px] mr-1">-</span>'}
-                            <button type="button" onclick="openEditMonitoringModal('${log.id}')" class="px-2.5 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
-                            <button type="button" onclick="deleteErpRecord('monitoringLogs', '${log.id}', 'Log Monitoring ${escapeHtml(log.nopol)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                            <button type="button" onclick="openEditMonitoringModal('${log.id}')" class="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[10px] cursor-pointer">Edit</button>
+                            <button type="button" onclick="deleteErpRecord('monitoringLogs', '${log.id}', 'Log Monitoring ${escapeHtml(log.nopol)}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[10px] cursor-pointer">Hapus</button>
                           </div>
                         </td>
                       </tr>
@@ -2261,33 +2261,33 @@
           })}
           <div class="overflow-x-auto">
             <table class="w-full text-xs text-left border-collapse">
-              <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
+              <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold text-[11px]">
                 <tr>
-                  <th class="p-3">ID Booking</th>
-                  <th class="p-3">Tanggal</th>
-                  <th class="p-3">Konsumen</th>
-                  <th class="p-3">Unit / Nopol</th>
-                  <th class="p-3">Rute &amp; No. SJ</th>
-                  <th class="p-3 text-right">Total Selling</th>
-                  <th class="p-3 text-right">Total Buying</th>
-                  <th class="p-3 text-right">Margin</th>
-                  <th class="p-3 text-center">Aksi</th>
+                  <th class="py-2.5 px-3">ID Booking</th>
+                  <th class="py-2.5 px-3">Tanggal</th>
+                  <th class="py-2.5 px-3">Konsumen</th>
+                  <th class="py-2.5 px-3">Unit / Nopol</th>
+                  <th class="py-2.5 px-3">Rute &amp; No. SJ</th>
+                  <th class="py-2.5 px-3 text-right">Total Selling</th>
+                  <th class="py-2.5 px-3 text-right">Total Buying</th>
+                  <th class="py-2.5 px-3 text-right">Margin</th>
+                  <th class="py-2.5 px-3 text-center">Aksi</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-stone-100">
-                ${pg.slice.length === 0 ? `<tr><td colspan="9" class="p-8 text-center text-stone-400">Belum ada data booking order.</td></tr>` : pg.slice.map(b => `
+                ${pg.slice.length === 0 ? `<tr><td colspan="9" class="p-6 text-center text-stone-400">Belum ada data booking order.</td></tr>` : pg.slice.map(b => `
                   <tr class="hover:bg-ivory-50">
-                    <td class="p-3 font-mono font-bold text-terracotta-700">${escapeHtml(b.idbooking)}</td>
-                    <td class="p-3 whitespace-nowrap">${formatDateDisplay(b.tanggal)}</td>
-                    <td class="p-3 font-semibold">${escapeHtml(b.konsumen)}</td>
-                    <td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold ${b.idAsset === 'VM' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}">${escapeHtml(b.idAsset)}</span> <strong>${escapeHtml(b.nopol)}</strong></td>
-                    <td class="p-3">${escapeHtml(b.origin)} &rarr; ${escapeHtml(b.destinasi)} <div class="text-[11px] text-stone-400">SJ: ${escapeHtml(b.nomorSuratJalan || '-')}</div></td>
-                    <td class="p-3 text-right font-mono font-semibold">${formatRupiah(b.totalSelling)}</td>
-                    <td class="p-3 text-right font-mono">${formatRupiah(b.totalBuying)}</td>
-                    <td class="p-3 text-right font-mono font-bold text-emerald-700">${formatRupiah(b.margin)}</td>
-                    <td class="p-3 text-center whitespace-nowrap space-x-1">
-                      <button type="button" onclick="openBookingFormModal('${b.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 font-semibold text-[11px] cursor-pointer">Edit</button>
-                      <button type="button" onclick="deleteErpRecord('bookings', '${b.id}', 'Booking ${escapeHtml(b.idbooking)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                    <td class="py-2 px-3 font-mono font-bold text-terracotta-700 whitespace-nowrap">${escapeHtml(b.idbooking)}</td>
+                    <td class="py-2 px-3 whitespace-nowrap">${formatDateDisplay(b.tanggal)}</td>
+                    <td class="py-2 px-3 font-semibold">${escapeHtml(b.konsumen)}</td>
+                    <td class="py-2 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${b.idAsset === 'VM' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}">${escapeHtml(b.idAsset)}</span> <strong>${escapeHtml(b.nopol)}</strong></td>
+                    <td class="py-2 px-3 whitespace-nowrap">${escapeHtml(b.origin)} &rarr; ${escapeHtml(b.destinasi)} <span class="text-[10px] text-stone-400 ml-1">(SJ: ${escapeHtml(b.nomorSuratJalan || '-')})</span></td>
+                    <td class="py-2 px-3 text-right font-mono font-semibold whitespace-nowrap">${formatRupiah(b.totalSelling)}</td>
+                    <td class="py-2 px-3 text-right font-mono whitespace-nowrap">${formatRupiah(b.totalBuying)}</td>
+                    <td class="py-2 px-3 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">${formatRupiah(b.margin)}</td>
+                    <td class="py-2 px-3 text-center whitespace-nowrap space-x-1">
+                      <button type="button" onclick="openBookingFormModal('${b.id}')" class="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 font-semibold text-[10px] cursor-pointer">Edit</button>
+                      <button type="button" onclick="deleteErpRecord('bookings', '${b.id}', 'Booking ${escapeHtml(b.idbooking)}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[10px] cursor-pointer">Hapus</button>
                     </td>
                   </tr>
                 `).join('')}
@@ -2474,31 +2474,34 @@
           })}
           <div class="overflow-x-auto">
             <table class="w-full text-xs text-left border-collapse">
-              <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
+              <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold text-[11px]">
                 <tr>
-                  <th class="p-3">No. Invoice</th>
-                  <th class="p-3">Konsumen</th>
-                  <th class="p-3">Tanggal / JTO</th>
-                  <th class="p-3 text-center">Jml Order</th>
-                  <th class="p-3 text-right">Total Tagihan</th>
-                  <th class="p-3">Status</th>
-                  <th class="p-3 text-center">Aksi &amp; PDF</th>
+                  <th class="py-2.5 px-3">No. Invoice</th>
+                  <th class="py-2.5 px-3">Konsumen</th>
+                  <th class="py-2.5 px-3">Tanggal / JTO</th>
+                  <th class="py-2.5 px-3 text-center">Jml Order</th>
+                  <th class="py-2.5 px-3 text-right">Total Tagihan</th>
+                  <th class="py-2.5 px-3">Status &amp; Tgl Bayar</th>
+                  <th class="py-2.5 px-3 text-center">Aksi &amp; PDF</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-stone-100">
-                ${pg.slice.length === 0 ? `<tr><td colspan="7" class="p-8 text-center text-stone-400">Belum ada data invoice. Klik "+ Buat Multi-Invoice" untuk menggabungkan order.</td></tr>` : pg.slice.map(inv => `
+                ${pg.slice.length === 0 ? `<tr><td colspan="7" class="p-6 text-center text-stone-400">Belum ada data invoice. Klik "+ Buat Multi-Invoice" untuk menggabungkan order.</td></tr>` : pg.slice.map(inv => `
                   <tr class="hover:bg-ivory-50">
-                    <td class="p-3 font-mono font-bold text-terracotta-700">${escapeHtml(inv.noInvoice)}</td>
-                    <td class="p-3 font-semibold">${escapeHtml(inv.konsumen)}</td>
-                    <td class="p-3 whitespace-nowrap">${formatDateDisplay(inv.tglInv)} <span class="text-stone-400">| JTO: ${formatDateDisplay(inv.tglJto)}</span></td>
-                    <td class="p-3 text-center font-bold">${(inv.bookingIds || []).length} Order</td>
-                    <td class="p-3 text-right font-mono font-bold">${formatRupiah(inv.totalTagihan)}</td>
-                    <td class="p-3"><span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${inv.status === 'Lunas' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${escapeHtml(inv.status)}</span></td>
-                    <td class="p-3 text-center space-x-1 whitespace-nowrap">
-                      ${inv.status !== 'Lunas' ? `<button type="button" onclick="settleErpInvoice('${inv.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">Lunasi</button>` : ''}
-                      <button type="button" onclick="openInvoicePdfPreview('${inv.id}')" class="px-2.5 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">PDF</button>
-                      <button type="button" onclick="openEditInvoiceModal('${inv.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 text-[11px] font-semibold cursor-pointer">Edit</button>
-                      <button type="button" onclick="deleteErpRecord('invoices', '${inv.id}', 'Invoice ${escapeHtml(inv.noInvoice)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer">Hapus</button>
+                    <td class="py-2 px-3 font-mono font-bold text-terracotta-700 whitespace-nowrap">${escapeHtml(inv.noInvoice)}</td>
+                    <td class="py-2 px-3 font-semibold">${escapeHtml(inv.konsumen)}</td>
+                    <td class="py-2 px-3 whitespace-nowrap">${formatDateDisplay(inv.tglInv)} <span class="text-stone-400">| JTO: ${formatDateDisplay(inv.tglJto)}</span></td>
+                    <td class="py-2 px-3 text-center font-bold whitespace-nowrap">${(inv.bookingIds || []).length} Order</td>
+                    <td class="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">${formatRupiah(inv.totalTagihan)}</td>
+                    <td class="py-2 px-3 whitespace-nowrap">
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${inv.status === 'Lunas' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${escapeHtml(inv.status)}</span>
+                      ${inv.status === 'Lunas' && inv.tglBayar ? `<span class="text-[10px] text-stone-500 font-mono ml-1">(${formatDateDisplay(inv.tglBayar)})</span>` : ''}
+                    </td>
+                    <td class="py-2 px-3 text-center space-x-1 whitespace-nowrap">
+                      ${inv.status !== 'Lunas' ? `<button type="button" onclick="openSettleInvoiceModal('${inv.id}')" class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer">Lunasi</button>` : ''}
+                      <button type="button" onclick="openInvoicePdfPreview('${inv.id}')" class="px-2 py-1 rounded-lg bg-espresso-900 text-white text-[10px] font-bold cursor-pointer">PDF</button>
+                      <button type="button" onclick="openEditInvoiceModal('${inv.id}')" class="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 text-[10px] font-semibold cursor-pointer">Edit</button>
+                      <button type="button" onclick="deleteErpRecord('invoices', '${inv.id}', 'Invoice ${escapeHtml(inv.noInvoice)}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-semibold cursor-pointer">Hapus</button>
                     </td>
                   </tr>
                 `).join('')}
@@ -2588,7 +2591,7 @@
         inv.nominalPembayaran = 0;
         appState.jurnal = (appState.jurnal || []).filter(j => j.ref !== `INV-PAY-${newNo}`);
       } else {
-        settleErpInvoice(inv.id);
+        settleErpInvoice(inv.id, inv.tglBayar || getTodayISO(), inv.totalTagihan);
         closeModal();
         return;
       }
@@ -2597,6 +2600,79 @@
       closeModal();
       renderCurrentPage();
       showToast(`Invoice ${newNo} berhasil diperbarui.`, 'success');
+    }
+    function openSettleInvoiceModal(invId) {
+      const inv = (appState.invoices || []).find(i => i.id === invId);
+      if (!inv) return;
+      openModal(
+        `Konfirmasi Pelunasan Invoice — ${inv.noInvoice}`,
+        `
+          <form onsubmit="submitSettleInvoiceModal(event)" class="space-y-3.5 text-xs">
+            <input type="hidden" name="id" value="${inv.id}" />
+            <div class="p-3 rounded-xl bg-ivory-50 border border-stone-200 space-y-1">
+              <div>Konsumen: <strong>${escapeHtml(inv.konsumen)}</strong></div>
+              <div>Total Tagihan Neto: <strong class="font-mono text-terracotta-700">${formatRupiah(inv.totalTagihan)}</strong></div>
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-700 mb-1">Tanggal Pembayaran Diterima *</label>
+              <input type="date" name="tglBayar" value="${inv.tglBayar || getTodayISO()}" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-semibold" required />
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-700 mb-1">Nominal Pembayaran Diterima (Rp) *</label>
+              <input type="number" name="nominalPembayaran" value="${inv.totalTagihan}" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono font-bold" required />
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold">Simpan Pelunasan &amp; Jurnal</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-md'
+      );
+    }
+
+    function submitSettleInvoiceModal(e) {
+      e.preventDefault();
+      const f = e.target;
+      const tglBayar = f.tglBayar.value;
+      if (!tglBayar) {
+        showToast('Tanggal pembayaran wajib diisi.', 'warning');
+        return;
+      }
+      settleErpInvoice(f.id.value, tglBayar, parseNumber(f.nominalPembayaran.value));
+      closeModal();
+    }
+
+    function settleErpInvoice(invId, tglBayarInput = null, nominalInput = null) {
+      const inv = (appState.invoices || []).find(i => i.id === invId);
+      if (!inv) return;
+      const payDate = tglBayarInput || getTodayISO();
+      const payNominal = nominalInput !== null ? parseNumber(nominalInput) : parseNumber(inv.totalTagihan);
+      inv.status = 'Lunas';
+      inv.tglBayar = payDate;
+      inv.nominalPembayaran = payNominal;
+      (inv.bookingIds || []).forEach(bid => {
+        const b = (appState.bookings || []).find(x => x.id === bid);
+        if (b) {
+          b.tglBayar = payDate;
+          b.nominalPembayaran = (inv.bookingIds || []).length === 1 ? payNominal : b.totalSelling;
+        }
+      });
+      upsertErpJournal({
+        ref: `INV-PAY-${inv.noInvoice}`,
+        tanggal: payDate,
+        keterangan: `Pelunasan Invoice ${inv.noInvoice} - ${inv.konsumen}`,
+        entries: [
+          { akun: COA.KAS_BANK, debit: payNominal, kredit: 0 },
+          ...(inv.pphNominal > 0 ? [{ akun: COA.PAJAK_DIMUKA, debit: inv.pphNominal, kredit: 0 }] : []),
+          { akun: COA.PIUTANG_USAHA, debit: 0, kredit: inv.subtotalSelling },
+          ...(inv.ppnNominal > 0 ? [{ akun: COA.HUTANG_PAJAK, debit: 0, kredit: inv.ppnNominal }] : [])
+        ]
+      });
+      saveState();
+      renderCurrentPage();
+      showToast(`Invoice ${inv.noInvoice} dilunasi (Tgl: ${formatDateDisplay(payDate)}) & dijurnal.`, 'success');
     }
 
     function openCreateInvoiceModal() {
@@ -2703,36 +2779,6 @@
       closeModal();
       renderCurrentPage();
       showToast(`Invoice ${noInvoice} berhasil diterbitkan.`, 'success');
-    }
-
-    function settleErpInvoice(invId) {
-      const inv = (appState.invoices || []).find(i => i.id === invId);
-      if (!inv) return;
-      const today = getTodayISO();
-      inv.status = 'Lunas';
-      inv.tglBayar = today;
-      inv.nominalPembayaran = inv.totalTagihan;
-      (inv.bookingIds || []).forEach(bid => {
-        const b = (appState.bookings || []).find(x => x.id === bid);
-        if (b) {
-          b.tglBayar = today;
-          b.nominalPembayaran = b.totalSelling;
-        }
-      });
-      upsertErpJournal({
-        ref: `INV-PAY-${inv.noInvoice}`,
-        tanggal: today,
-        keterangan: `Pelunasan Invoice ${inv.noInvoice} - ${inv.konsumen}`,
-        entries: [
-          { akun: COA.KAS_BANK, debit: inv.totalTagihan, kredit: 0 },
-          ...(inv.pphNominal > 0 ? [{ akun: COA.PAJAK_DIMUKA, debit: inv.pphNominal, kredit: 0 }] : []),
-          { akun: COA.PIUTANG_USAHA, debit: 0, kredit: inv.subtotalSelling },
-          ...(inv.ppnNominal > 0 ? [{ akun: COA.HUTANG_PAJAK, debit: 0, kredit: inv.ppnNominal }] : [])
-        ]
-      });
-      saveState();
-      renderCurrentPage();
-      showToast(`Invoice ${inv.noInvoice} dilunasi & dijurnal.`, 'success');
     }
 
     function buildInvoiceEditorialHtml(inv) {
@@ -2887,31 +2933,34 @@
           })}
           <div class="overflow-x-auto">
             <table class="w-full text-xs text-left border-collapse">
-              <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
+              <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold text-[11px]">
                 <tr>
-                  <th class="p-3">ID Booking</th>
-                  <th class="p-3">Vendor &amp; Nopol</th>
-                  <th class="p-3 text-right">Total Tagihan VM</th>
-                  <th class="p-3">Status Bayar</th>
-                  <th class="p-3 text-center">Opsi Pembayaran</th>
+                  <th class="py-2.5 px-3">ID Booking</th>
+                  <th class="py-2.5 px-3">Vendor &amp; Nopol</th>
+                  <th class="py-2.5 px-3 text-right">Total Tagihan VM</th>
+                  <th class="py-2.5 px-3">Status &amp; Tgl Bayar</th>
+                  <th class="py-2.5 px-3 text-center">Opsi Pembayaran</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-stone-100">
-                ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada order vendor (VM).</td></tr>` : pg.slice.map(b => {
+                ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-6 text-center text-stone-400">Belum ada order vendor (VM).</td></tr>` : pg.slice.map(b => {
                   const st = b.vendorPayStatus || 'Belum Dibayar';
                   return `
-                    <tr>
-                      <td class="p-3 font-mono font-bold">${escapeHtml(b.idbooking)}</td>
-                      <td class="p-3"><strong>${escapeHtml(b.namaVendor)}</strong> (${escapeHtml(b.nopol)})</td>
-                      <td class="p-3 text-right font-mono font-bold">${formatRupiah(b.totalBuying)}</td>
-                      <td class="p-3"><span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${st === 'Lunas' ? 'bg-emerald-100 text-emerald-800' : (st === 'DP 70%' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800')}">${escapeHtml(st)}</span></td>
-                      <td class="p-3 text-center space-x-1">
+                    <tr class="hover:bg-ivory-50">
+                      <td class="py-2 px-3 font-mono font-bold whitespace-nowrap">${escapeHtml(b.idbooking)}</td>
+                      <td class="py-2 px-3"><strong>${escapeHtml(b.namaVendor)}</strong> (${escapeHtml(b.nopol)})</td>
+                      <td class="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">${formatRupiah(b.totalBuying)}</td>
+                      <td class="py-2 px-3 whitespace-nowrap">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${st === 'Lunas' ? 'bg-emerald-100 text-emerald-800' : (st === 'DP 70%' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-800')}">${escapeHtml(st)}</span>
+                        ${b.vendorPayDate && st !== 'Belum Dibayar' ? `<span class="text-[10px] text-stone-500 font-mono ml-1">(${formatDateDisplay(b.vendorPayDate)})</span>` : ''}
+                      </td>
+                      <td class="py-2 px-3 text-center space-x-1 whitespace-nowrap">
                         ${st === 'Belum Dibayar' ? `
-                          <button type="button" onclick="payVendorBooking('${b.id}','DP 70%')" class="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[11px] font-bold cursor-pointer">DP 70%</button>
-                          <button type="button" onclick="payVendorBooking('${b.id}','Lunas')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">Lunas 100%</button>
+                          <button type="button" onclick="openVendorPaymentModal('${b.id}','DP 70%')" class="px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold cursor-pointer">DP 70%</button>
+                          <button type="button" onclick="openVendorPaymentModal('${b.id}','Lunas')" class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer">Lunas 100%</button>
                         ` : st === 'DP 70%' ? `
-                          <button type="button" onclick="payVendorBooking('${b.id}','Lunas')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">Pelunasan 30%</button>
-                        ` : '<span class="text-emerald-700 font-semibold">Selesai</span>'}
+                          <button type="button" onclick="openVendorPaymentModal('${b.id}','Lunas')" class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer">Pelunasan 30%</button>
+                        ` : '<span class="text-emerald-700 font-semibold text-[11px]">Selesai</span>'}
                       </td>
                     </tr>
                   `;
@@ -2924,15 +2973,61 @@
       `;
     }
 
-    function payVendorBooking(bookingId, targetStatus) {
+    function openVendorPaymentModal(bookingId, targetStatus) {
       const b = (appState.bookings || []).find(x => x.id === bookingId);
       if (!b) return;
+      const total = parseNumber(b.totalBuying);
+      const payNominal = targetStatus === 'DP 70%'
+        ? Math.round(total * 0.7)
+        : (b.vendorPayStatus === 'DP 70%' ? total - Math.round(total * 0.7) : total);
+
+      openModal(
+        `Pembayaran Mitra / Vendor (${targetStatus}) — ${b.idbooking}`,
+        `
+          <form onsubmit="submitVendorPaymentModal(event)" class="space-y-3.5 text-xs">
+            <input type="hidden" name="bookingId" value="${b.id}" />
+            <input type="hidden" name="targetStatus" value="${targetStatus}" />
+            <div class="p-3 rounded-xl bg-ivory-50 border border-stone-200 space-y-1">
+              <div>Mitra / Vendor: <strong>${escapeHtml(b.namaVendor)}</strong> (${escapeHtml(b.nopol)})</div>
+              <div>Tahap Pembayaran: <strong>${escapeHtml(targetStatus)}</strong> (${formatRupiah(payNominal)})</div>
+            </div>
+            <div>
+              <label class="block font-semibold text-stone-700 mb-1">Tanggal Pembayaran Mitra *</label>
+              <input type="date" name="payDate" value="${getTodayISO()}" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-semibold" required />
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold">Konfirmasi &amp; Posting Jurnal</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-md'
+      );
+    }
+
+    function submitVendorPaymentModal(e) {
+      e.preventDefault();
+      const f = e.target;
+      const payDate = f.payDate.value;
+      if (!payDate) {
+        showToast('Tanggal pembayaran mitra wajib diisi.', 'warning');
+        return;
+      }
+      payVendorBooking(f.bookingId.value, f.targetStatus.value, payDate);
+      closeModal();
+    }
+
+    function payVendorBooking(bookingId, targetStatus, payDateInput = null) {
+      const b = (appState.bookings || []).find(x => x.id === bookingId);
+      if (!b) return;
+      const payDate = payDateInput || getTodayISO();
       b.vendorPayStatus = targetStatus;
-      b.vendorPayDate = getTodayISO();
+      b.vendorPayDate = payDate;
       syncErpBookingJournal(b);
       saveState();
       renderCurrentPage();
-      showToast(`Status pembayaran vendor ${b.idbooking} diperbarui ke ${targetStatus}.`, 'success');
+      showToast(`Pembayaran vendor ${b.idbooking} (${targetStatus}) tanggal ${formatDateDisplay(payDate)} disimpan.`, 'success');
     }
 
     // 5A. BIAYA OPERASIONAL
@@ -2977,19 +3072,19 @@
             })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
-                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">Tanggal</th><th class="p-3">Akun</th><th class="p-3">Keterangan</th><th class="p-3 text-right">Nominal</th><th class="p-3 text-center">Aksi</th></tr>
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold text-[11px]">
+                  <tr><th class="py-2.5 px-3">Tanggal</th><th class="py-2.5 px-3">Akun</th><th class="py-2.5 px-3">Keterangan</th><th class="py-2.5 px-3 text-right">Nominal</th><th class="py-2.5 px-3 text-center">Aksi</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-100">
-                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada catatan biaya operasional.</td></tr>` : pg.slice.map(x => `
-                    <tr>
-                      <td class="p-3 whitespace-nowrap">${formatDateDisplay(x.tanggal)}</td>
-                      <td class="p-3 text-[11px] text-stone-500">${escapeHtml(x.akunBeban)}</td>
-                      <td class="p-3 font-semibold">${escapeHtml(x.keterangan)}</td>
-                      <td class="p-3 text-right font-mono font-bold">${formatRupiah(x.nominal)}</td>
-                      <td class="p-3 text-center whitespace-nowrap space-x-1">
-                        <button type="button" onclick="openEditBiayaOpsModal('${x.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
-                        <button type="button" onclick="deleteErpRecord('biayaOperasional', '${x.id}', 'Biaya ${escapeHtml(x.keterangan)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-6 text-center text-stone-400">Belum ada catatan biaya operasional.</td></tr>` : pg.slice.map(x => `
+                    <tr class="hover:bg-ivory-50">
+                      <td class="py-2 px-3 whitespace-nowrap">${formatDateDisplay(x.tanggal)}</td>
+                      <td class="py-2 px-3 text-[11px] text-stone-500">${escapeHtml(x.akunBeban)}</td>
+                      <td class="py-2 px-3 font-semibold">${escapeHtml(x.keterangan)}</td>
+                      <td class="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">${formatRupiah(x.nominal)}</td>
+                      <td class="py-2 px-3 text-center whitespace-nowrap space-x-1">
+                        <button type="button" onclick="openEditBiayaOpsModal('${x.id}')" class="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[10px] cursor-pointer">Edit</button>
+                        <button type="button" onclick="deleteErpRecord('biayaOperasional', '${x.id}', 'Biaya ${escapeHtml(x.keterangan)}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[10px] cursor-pointer">Hapus</button>
                       </td>
                     </tr>
                   `).join('')}
@@ -3130,24 +3225,24 @@
             })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
-                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">Nama Biaya</th><th class="p-3">Akun Beban</th><th class="p-3 text-center">Jatuh Tempo</th><th class="p-3 text-right">Nominal</th><th class="p-3 text-center">Aksi &amp; Jurnal</th></tr>
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold text-[11px]">
+                  <tr><th class="py-2.5 px-3">Nama Biaya</th><th class="py-2.5 px-3">Akun Beban</th><th class="py-2.5 px-3 text-center">Jatuh Tempo</th><th class="py-2.5 px-3 text-right">Nominal</th><th class="py-2.5 px-3 text-center">Aksi &amp; Jurnal</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-100">
-                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada jadwal biaya rutin bulanan.</td></tr>` : pg.slice.map(r => {
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-6 text-center text-stone-400">Belum ada jadwal biaya rutin bulanan.</td></tr>` : pg.slice.map(r => {
                     const posted = r.lastPostedPeriod === curPeriod;
                     return `
-                      <tr>
-                        <td class="p-3 font-semibold">${escapeHtml(r.nama)}</td>
-                        <td class="p-3 text-[11px] text-stone-500">${escapeHtml(r.akunBeban)}</td>
-                        <td class="p-3 text-center">Tgl ${r.tglJatuhTempo || 1}</td>
-                        <td class="p-3 text-right font-mono font-bold">${formatRupiah(r.nominal)}</td>
-                        <td class="p-3 text-center whitespace-nowrap space-x-1">
-                          <button type="button" onclick="postErpBiayaRutin('${r.id}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${posted ? 'bg-emerald-100 text-emerald-800' : 'bg-espresso-900 text-white'}">
+                      <tr class="hover:bg-ivory-50">
+                        <td class="py-2 px-3 font-semibold">${escapeHtml(r.nama)}</td>
+                        <td class="py-2 px-3 text-[11px] text-stone-500">${escapeHtml(r.akunBeban)}</td>
+                        <td class="py-2 px-3 text-center whitespace-nowrap">Tgl ${r.tglJatuhTempo || 1}</td>
+                        <td class="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">${formatRupiah(r.nominal)}</td>
+                        <td class="py-2 px-3 text-center whitespace-nowrap space-x-1">
+                          <button type="button" onclick="postErpBiayaRutin('${r.id}')" class="px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${posted ? 'bg-emerald-100 text-emerald-800' : 'bg-espresso-900 text-white'}">
                             ${posted ? 'Terposting (' + curPeriod + ')' : 'Posting'}
                           </button>
-                          <button type="button" onclick="openEditBiayaRutinModal('${r.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
-                          <button type="button" onclick="deleteErpRecord('biayaRutin', '${r.id}', 'Biaya Rutin ${escapeHtml(r.nama)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                          <button type="button" onclick="openEditBiayaRutinModal('${r.id}')" class="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[10px] cursor-pointer">Edit</button>
+                          <button type="button" onclick="deleteErpRecord('biayaRutin', '${r.id}', 'Biaya Rutin ${escapeHtml(r.nama)}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[10px] cursor-pointer">Hapus</button>
                         </td>
                       </tr>
                     `;
@@ -3283,20 +3378,20 @@
             })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
-                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">Nopol / Kode</th><th class="p-3">Tipe &amp; Mitra</th><th class="p-3">Kontrak</th><th class="p-3 text-right">Sewa / Bulan</th><th class="p-3 text-center">Aksi &amp; Jurnal</th></tr>
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold text-[11px]">
+                  <tr><th class="py-2.5 px-3">Nopol / Kode</th><th class="py-2.5 px-3">Tipe &amp; Mitra</th><th class="py-2.5 px-3">Kontrak</th><th class="py-2.5 px-3 text-right">Sewa / Bulan</th><th class="py-2.5 px-3 text-center">Aksi &amp; Jurnal</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-100">
-                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada armada rental bulanan terdaftar.</td></tr>` : pg.slice.map(a => `
-                    <tr>
-                      <td class="p-3"><strong class="font-mono text-terracotta-700">${escapeHtml(a.nopol)}</strong><div class="text-[11px] text-stone-400">${escapeHtml(a.kode)}</div></td>
-                      <td class="p-3"><strong>${escapeHtml(a.tipeUnit)}</strong><div class="text-[11px] text-stone-500">${escapeHtml(a.mitra)}</div></td>
-                      <td class="p-3 text-[11px]">${formatDateDisplay(a.tglMulai)} s/d ${formatDateDisplay(a.tglAkhir)}</td>
-                      <td class="p-3 text-right font-mono font-bold">${formatRupiah(a.sewaBulanan)}</td>
-                      <td class="p-3 text-center whitespace-nowrap space-x-1">
-                        <button type="button" onclick="postErpRentalArmada('${a.id}')" class="px-2.5 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Posting</button>
-                        <button type="button" onclick="openEditRentalArmadaModal('${a.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
-                        <button type="button" onclick="deleteErpRecord('rentalArmada', '${a.id}', 'Armada ${escapeHtml(a.nopol)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-6 text-center text-stone-400">Belum ada armada rental bulanan terdaftar.</td></tr>` : pg.slice.map(a => `
+                    <tr class="hover:bg-ivory-50">
+                      <td class="py-2 px-3 whitespace-nowrap"><strong class="font-mono text-terracotta-700">${escapeHtml(a.nopol)}</strong> <span class="text-[10px] text-stone-400">(${escapeHtml(a.kode)})</span></td>
+                      <td class="py-2 px-3"><strong>${escapeHtml(a.tipeUnit)}</strong> <span class="text-[11px] text-stone-500">• ${escapeHtml(a.mitra)}</span></td>
+                      <td class="py-2 px-3 text-[11px] whitespace-nowrap">${formatDateDisplay(a.tglMulai)} s/d ${formatDateDisplay(a.tglAkhir)}</td>
+                      <td class="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">${formatRupiah(a.sewaBulanan)}</td>
+                      <td class="py-2 px-3 text-center whitespace-nowrap space-x-1">
+                        <button type="button" onclick="postErpRentalArmada('${a.id}')" class="px-2 py-1 rounded-lg bg-espresso-900 text-white text-[10px] font-bold cursor-pointer">Posting</button>
+                        <button type="button" onclick="openEditRentalArmadaModal('${a.id}')" class="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[10px] cursor-pointer">Edit</button>
+                        <button type="button" onclick="deleteErpRecord('rentalArmada', '${a.id}', 'Armada ${escapeHtml(a.nopol)}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[10px] cursor-pointer">Hapus</button>
                       </td>
                     </tr>
                   `).join('')}
@@ -3452,19 +3547,19 @@
             })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
-                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">NIK / Nama</th><th class="p-3">Jabatan</th><th class="p-3">Kontrak</th><th class="p-3 text-right">Gaji Bulanan</th><th class="p-3 text-center">Aksi</th></tr>
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold text-[11px]">
+                  <tr><th class="py-2.5 px-3">NIK / Nama</th><th class="py-2.5 px-3">Jabatan</th><th class="py-2.5 px-3">Kontrak</th><th class="py-2.5 px-3 text-right">Gaji Bulanan</th><th class="py-2.5 px-3 text-center">Aksi</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-100">
-                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada data karyawan.</td></tr>` : pg.slice.map(k => `
-                    <tr>
-                      <td class="p-3"><strong>${escapeHtml(k.nama)}</strong><div class="font-mono text-[11px] text-stone-400">${escapeHtml(k.nik)}</div></td>
-                      <td class="p-3">${escapeHtml(k.jabatan)}</td>
-                      <td class="p-3">${escapeHtml(k.statusKontrak)} <div class="text-[10px] text-stone-400">s/d ${formatDateDisplay(k.berlakuSampai)}</div></td>
-                      <td class="p-3 text-right font-mono font-bold">${formatRupiah(k.gajiBulanan)}</td>
-                      <td class="p-3 text-center whitespace-nowrap space-x-1">
-                        <button type="button" onclick="openEditKaryawanModal('${k.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
-                        <button type="button" onclick="deleteErpRecord('karyawan', '${k.id}', 'Karyawan ${escapeHtml(k.nama)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-6 text-center text-stone-400">Belum ada data karyawan.</td></tr>` : pg.slice.map(k => `
+                    <tr class="hover:bg-ivory-50">
+                      <td class="py-2 px-3 whitespace-nowrap"><strong>${escapeHtml(k.nama)}</strong> <span class="font-mono text-[10px] text-stone-400">(${escapeHtml(k.nik)})</span></td>
+                      <td class="py-2 px-3">${escapeHtml(k.jabatan)}</td>
+                      <td class="py-2 px-3 whitespace-nowrap">${escapeHtml(k.statusKontrak)} <span class="text-[10px] text-stone-400">(s/d ${formatDateDisplay(k.berlakuSampai)})</span></td>
+                      <td class="py-2 px-3 text-right font-mono font-bold whitespace-nowrap">${formatRupiah(k.gajiBulanan)}</td>
+                      <td class="py-2 px-3 text-center whitespace-nowrap space-x-1">
+                        <button type="button" onclick="openEditKaryawanModal('${k.id}')" class="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[10px] cursor-pointer">Edit</button>
+                        <button type="button" onclick="deleteErpRecord('karyawan', '${k.id}', 'Karyawan ${escapeHtml(k.nama)}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[10px] cursor-pointer">Hapus</button>
                       </td>
                     </tr>
                   `).join('')}
@@ -3604,22 +3699,22 @@
             })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
-                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">Kode / Nama Aset</th><th class="p-3 text-right">Harga Perolehan</th><th class="p-3 text-right">Akum. Susut</th><th class="p-3 text-right">Nilai Buku</th><th class="p-3 text-center">Aksi &amp; Susut</th></tr>
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold text-[11px]">
+                  <tr><th class="py-2.5 px-3">Kode / Nama Aset</th><th class="py-2.5 px-3 text-right">Harga Perolehan</th><th class="py-2.5 px-3 text-right">Akum. Susut</th><th class="py-2.5 px-3 text-right">Nilai Buku</th><th class="py-2.5 px-3 text-center">Aksi &amp; Susut</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-100">
-                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada data aktiva tetap.</td></tr>` : pg.slice.map(a => {
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-6 text-center text-stone-400">Belum ada data aktiva tetap.</td></tr>` : pg.slice.map(a => {
                     const nb = Math.max(0, parseNumber(a.hargaPerolehan) - parseNumber(a.akumPenyusutan));
                     return `
-                      <tr>
-                        <td class="p-3"><strong>${escapeHtml(a.nama)}</strong><div class="text-[11px] text-stone-400">${escapeHtml(a.kode)} • ${formatDateDisplay(a.tglPerolehan)}</div></td>
-                        <td class="p-3 text-right font-mono">${formatRupiah(a.hargaPerolehan)}</td>
-                        <td class="p-3 text-right font-mono text-rose-600">${formatRupiah(a.akumPenyusutan)}</td>
-                        <td class="p-3 text-right font-mono font-bold text-blue-700">${formatRupiah(nb)}</td>
-                        <td class="p-3 text-center whitespace-nowrap space-x-1">
-                          <button type="button" onclick="depreciateErpAktiva('${a.id}')" class="px-2.5 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Susutkan</button>
-                          <button type="button" onclick="openEditAktivaModal('${a.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
-                          <button type="button" onclick="deleteErpRecord('aktiva', '${a.id}', 'Aktiva ${escapeHtml(a.nama)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                      <tr class="hover:bg-ivory-50">
+                        <td class="py-2 px-3"><strong>${escapeHtml(a.nama)}</strong> <span class="text-[10px] text-stone-400">(${escapeHtml(a.kode)} • ${formatDateDisplay(a.tglPerolehan)})</span></td>
+                        <td class="py-2 px-3 text-right font-mono whitespace-nowrap">${formatRupiah(a.hargaPerolehan)}</td>
+                        <td class="py-2 px-3 text-right font-mono text-rose-600 whitespace-nowrap">${formatRupiah(a.akumPenyusutan)}</td>
+                        <td class="py-2 px-3 text-right font-mono font-bold text-blue-700 whitespace-nowrap">${formatRupiah(nb)}</td>
+                        <td class="py-2 px-3 text-center whitespace-nowrap space-x-1">
+                          <button type="button" onclick="depreciateErpAktiva('${a.id}')" class="px-2 py-1 rounded-lg bg-espresso-900 text-white text-[10px] font-bold cursor-pointer">Susutkan</button>
+                          <button type="button" onclick="openEditAktivaModal('${a.id}')" class="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[10px] cursor-pointer">Edit</button>
+                          <button type="button" onclick="deleteErpRecord('aktiva', '${a.id}', 'Aktiva ${escapeHtml(a.nama)}')" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[10px] cursor-pointer">Hapus</button>
                         </td>
                       </tr>
                     `;
@@ -3780,24 +3875,24 @@
             })}
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left border-collapse">
-                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">Tanggal</th><th class="p-3">Ref</th><th class="p-3">Akun &amp; Keterangan</th><th class="p-3 text-right">Debit</th><th class="p-3 text-right">Kredit</th></tr>
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold text-[11px]">
+                  <tr><th class="py-2.5 px-3">Tanggal</th><th class="py-2.5 px-3">Ref</th><th class="py-2.5 px-3">Akun &amp; Keterangan</th><th class="py-2.5 px-3 text-right">Debit</th><th class="py-2.5 px-3 text-right">Kredit</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-200">
-                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada catatan jurnal umum.</td></tr>` : pg.slice.map(j => `
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-6 text-center text-stone-400">Belum ada catatan jurnal umum.</td></tr>` : pg.slice.map(j => `
                     <tr>
-                      <td class="p-3 align-top whitespace-nowrap">${formatDateDisplay(j.tanggal)}</td>
-                      <td class="p-3 align-top font-mono font-bold text-terracotta-700 whitespace-nowrap">${escapeHtml(j.ref)}</td>
+                      <td class="py-2 px-3 align-top whitespace-nowrap">${formatDateDisplay(j.tanggal)}</td>
+                      <td class="py-2 px-3 align-top font-mono font-bold text-terracotta-700 whitespace-nowrap">${escapeHtml(j.ref)}</td>
                       <td colspan="3" class="p-0">
                         <table class="w-full">
                           ${(j.entries || []).map(e => `
                             <tr class="border-b border-stone-100 last:border-none">
-                              <td class="py-2 px-3 ${e.kredit > 0 ? 'pl-8 text-stone-600' : 'font-semibold'}">${escapeHtml(e.akun)}</td>
-                              <td class="py-2 px-3 text-right font-mono w-36">${e.debit > 0 ? formatRupiah(e.debit) : '-'}</td>
-                              <td class="py-2 px-3 text-right font-mono w-36">${e.kredit > 0 ? formatRupiah(e.kredit) : '-'}</td>
+                              <td class="py-1.5 px-3 ${e.kredit > 0 ? 'pl-8 text-stone-600' : 'font-semibold'}">${escapeHtml(e.akun)}</td>
+                              <td class="py-1.5 px-3 text-right font-mono w-32">${e.debit > 0 ? formatRupiah(e.debit) : '-'}</td>
+                              <td class="py-1.5 px-3 text-right font-mono w-32">${e.kredit > 0 ? formatRupiah(e.kredit) : '-'}</td>
                             </tr>
                           `).join('')}
-                          <tr><td colspan="3" class="pb-2 px-3 text-[11px] italic text-stone-500 flex items-center justify-between gap-2"><span>${escapeHtml(j.keterangan)}</span><button type="button" onclick="deleteErpRecord('jurnal', '${j.id}', 'Jurnal ${escapeHtml(j.ref)}')" class="not-italic text-rose-600 hover:underline font-semibold cursor-pointer">Hapus Jurnal</button></td></tr>
+                          <tr><td colspan="3" class="pb-1.5 px-3 text-[10px] italic text-stone-500 flex items-center justify-between gap-2"><span>${escapeHtml(j.keterangan)}</span><button type="button" onclick="deleteErpRecord('jurnal', '${j.id}', 'Jurnal ${escapeHtml(j.ref)}')" class="not-italic text-rose-600 hover:underline font-semibold cursor-pointer">Hapus Jurnal</button></td></tr>
                         </table>
                       </td>
                     </tr>
