@@ -1118,7 +1118,15 @@
       ctx.fillStyle = '#A7F3D0';
       ctx.fillText(`Lokasi: ${locLine}`, 14, canvas.height - barH + (fontSize * 3) + 17);
 
-      pendingDriverPhotoDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+      // Keep compressed JPEG lightweight (~55-90 KB) so localStorage & Firebase never fail on quota
+      const scaledCanvas = document.createElement('canvas');
+      const targetW = Math.min(720, canvas.width);
+      const ratio = targetW / canvas.width;
+      scaledCanvas.width = targetW;
+      scaledCanvas.height = Math.round(canvas.height * ratio);
+      scaledCanvas.getContext('2d').drawImage(canvas, 0, 0, scaledCanvas.width, scaledCanvas.height);
+
+      pendingDriverPhotoDataUrl = scaledCanvas.toDataURL('image/jpeg', 0.62);
       pendingDriverPhotoSizeKB = Math.round((pendingDriverPhotoDataUrl.length * 3) / 4 / 1024);
 
       renderDriverPortalView();
@@ -1195,6 +1203,8 @@
       pendingDriverCaptureTime = '';
       pendingDriverDraftNotes = '';
 
+      pageState.monitoring = 1;
+      pageState.driverLogs = 1;
       saveState();
       renderDriverPortalView();
       showToast(`Laporan monitoring perjalanan ${booking.nopol} berhasil dikirim ke kantor!`, 'success');
@@ -1425,6 +1435,9 @@
 
       toggleMobileSidebar(false);
       renderCurrentPage();
+      if (route === 'monitoring') {
+        pullStateFromFirebase(false);
+      }
     }
 
     function renderMasterAdminToolbar() {
@@ -1579,6 +1592,27 @@
         case 'biaya-order':
           container.innerHTML = renderBiayaOrderErpView();
           break;
+        case 'biaya-operasional':
+          container.innerHTML = renderBiayaOperasionalErpView();
+          break;
+        case 'biaya-rutin':
+          container.innerHTML = renderBiayaRutinErpView();
+          break;
+        case 'rental-armada':
+          container.innerHTML = renderRentalArmadaErpView();
+          break;
+        case 'karyawan':
+          container.innerHTML = renderKaryawanErpView();
+          break;
+        case 'aktiva':
+          container.innerHTML = renderAktivaErpView();
+          break;
+        case 'jurnal':
+          container.innerHTML = renderJurnalErpView();
+          break;
+        case 'laporan':
+          container.innerHTML = renderLaporanErpView();
+          break;
         default:
           container.innerHTML = renderDashboardErpView();
           break;
@@ -1587,8 +1621,78 @@
     }
 
     // =========================================================================
-    // 5. CORE ERP VIEWS (DASHBOARD, BOOKING, INVOICE PDF, VENDOR PAYMENT)
+    // 5. CORE ERP VIEWS (DASHBOARD, BOOKING, INVOICE PDF, VENDOR & ACCOUNTING)
     // =========================================================================
+    function upsertErpJournal({ ref, tanggal, keterangan, entries }) {
+      const valid = (entries || []).filter(e => parseNumber(e.debit) > 0 || parseNumber(e.kredit) > 0);
+      appState.jurnal = appState.jurnal || [];
+      if (valid.length === 0) {
+        appState.jurnal = appState.jurnal.filter(j => j.ref !== ref);
+        return;
+      }
+      const idx = appState.jurnal.findIndex(j => j.ref === ref);
+      const rec = {
+        id: idx >= 0 ? appState.jurnal[idx].id : generateUID('JRN'),
+        tanggal: tanggal || getTodayISO(),
+        ref,
+        keterangan,
+        entries: valid.map(e => ({
+          akun: e.akun,
+          debit: Math.round(parseNumber(e.debit)),
+          kredit: Math.round(parseNumber(e.kredit))
+        }))
+      };
+      if (idx >= 0) appState.jurnal[idx] = rec;
+      else appState.jurnal.unshift(rec);
+    }
+
+    function syncErpBookingJournal(b) {
+      const refRev = `REV-${b.idbooking}`;
+      const refCost = `HPP-${b.idbooking}`;
+      const isPaid = Boolean((b.tglBayar && b.tglBayar !== '-') || String(b.noInvoice || '').toUpperCase() === 'CASH TO CASH');
+
+      if (parseNumber(b.totalSelling) > 0) {
+        upsertErpJournal({
+          ref: refRev,
+          tanggal: b.tanggal,
+          keterangan: `Pendapatan Order ${b.idbooking} - ${b.konsumen} (${b.origin} -> ${b.destinasi})`,
+          entries: [
+            { akun: isPaid ? COA.KAS_BANK : COA.PIUTANG_USAHA, debit: b.totalSelling, kredit: 0 },
+            { akun: COA.PENDAPATAN_JASA, debit: 0, kredit: b.totalSelling }
+          ]
+        });
+      }
+
+      if (parseNumber(b.totalBuying) > 0) {
+        const isVM = b.idAsset === 'VM';
+        const costAcc = isVM ? COA.HPP_VENDOR_VM : COA.HPP_UANG_JALAN;
+        let creditEntries = [];
+        if (!isVM) {
+          creditEntries = [{ akun: COA.KAS_BANK, debit: 0, kredit: b.totalBuying }];
+        } else {
+          const st = b.vendorPayStatus || 'Belum Dibayar';
+          if (st === 'Lunas') {
+            creditEntries = [{ akun: COA.KAS_BANK, debit: 0, kredit: b.totalBuying }];
+          } else if (st === 'DP 70%') {
+            const dp = Math.round(b.totalBuying * 0.7);
+            const rem = b.totalBuying - dp;
+            creditEntries = [
+              { akun: COA.KAS_BANK, debit: 0, kredit: dp },
+              { akun: COA.HUTANG_VENDOR_VM, debit: 0, kredit: rem }
+            ];
+          } else {
+            creditEntries = [{ akun: COA.HUTANG_VENDOR_VM, debit: 0, kredit: b.totalBuying }];
+          }
+        }
+        upsertErpJournal({
+          ref: refCost,
+          tanggal: b.tanggal,
+          keterangan: `Biaya Order ${b.idbooking} (${isVM ? 'Vendor VM: ' + (b.namaVendor || '-') : 'Uang Jalan Organik: ' + b.nopol})`,
+          entries: [{ akun: costAcc, debit: b.totalBuying, kredit: 0 }, ...creditEntries]
+        });
+      }
+    }
+
     function generateNextBookingID(tanggalISO) {
       const d = tanggalISO || getTodayISO();
       const yy = d.substring(2, 4);
@@ -1808,10 +1912,29 @@
       if (idx >= 0) appState.bookings[idx] = item;
       else appState.bookings.unshift(item);
 
+      syncErpBookingJournal(item);
       saveState();
       closeModal();
       renderCurrentPage();
       showToast(`Booking ${item.idbooking} berhasil disimpan.`, 'success');
+    }
+
+    function terbilangIDR(angka) {
+      const n = Math.floor(Math.abs(parseNumber(angka)));
+      if (n === 0) return 'Nol Rupiah';
+      const satuan = ['', 'Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'Delapan', 'Sembilan', 'Sepuluh', 'Sebelas'];
+      function convert(x) {
+        if (x < 12) return satuan[x];
+        if (x < 20) return convert(x - 10) + ' Belas';
+        if (x < 100) return convert(Math.floor(x / 10)) + ' Puluh ' + convert(x % 10);
+        if (x < 200) return 'Seratus ' + convert(x - 100);
+        if (x < 1000) return convert(Math.floor(x / 100)) + ' Ratus ' + convert(x % 100);
+        if (x < 2000) return 'Seribu ' + convert(x - 1000);
+        if (x < 1000000) return convert(Math.floor(x / 1000)) + ' Ribu ' + convert(x % 1000);
+        if (x < 1000000000) return convert(Math.floor(x / 1000000)) + ' Juta ' + convert(x % 1000000);
+        return convert(Math.floor(x / 1000000000)) + ' Miliar ' + convert(x % 1000000000);
+      }
+      return convert(n).replace(/\s+/g, ' ').trim() + ' Rupiah';
     }
 
     function renderInvoiceErpView() {
@@ -1819,8 +1942,11 @@
       const pg = paginateItems(invoices, 'invoice');
       return `
         <div class="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
-          <div class="p-4 border-b border-stone-200 flex items-center justify-between">
-            <div class="font-display font-bold text-espresso-900 text-sm">Daftar Invoice (${invoices.length})</div>
+          <div class="p-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2">
+            <div class="font-display font-bold text-espresso-900 text-sm">Daftar Multi-Invoice (${invoices.length})</div>
+            <button type="button" onclick="openCreateInvoiceModal()" class="px-4 py-2 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white text-xs font-bold cursor-pointer">
+              + Buat Multi-Invoice
+            </button>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-xs text-left border-collapse">
@@ -1828,19 +1954,26 @@
                 <tr>
                   <th class="p-3">No. Invoice</th>
                   <th class="p-3">Konsumen</th>
-                  <th class="p-3">Tanggal</th>
+                  <th class="p-3">Tanggal / JTO</th>
+                  <th class="p-3 text-center">Jml Order</th>
                   <th class="p-3 text-right">Total Tagihan</th>
                   <th class="p-3">Status</th>
+                  <th class="p-3 text-center">Aksi &amp; PDF</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-stone-100">
-                ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada data invoice.</td></tr>` : pg.slice.map(inv => `
-                  <tr>
+                ${pg.slice.length === 0 ? `<tr><td colspan="7" class="p-8 text-center text-stone-400">Belum ada data invoice. Klik "+ Buat Multi-Invoice" untuk menggabungkan order.</td></tr>` : pg.slice.map(inv => `
+                  <tr class="hover:bg-ivory-50">
                     <td class="p-3 font-mono font-bold text-terracotta-700">${escapeHtml(inv.noInvoice)}</td>
                     <td class="p-3 font-semibold">${escapeHtml(inv.konsumen)}</td>
-                    <td class="p-3">${formatDateDisplay(inv.tglInv)}</td>
+                    <td class="p-3 whitespace-nowrap">${formatDateDisplay(inv.tglInv)} <span class="text-stone-400">| JTO: ${formatDateDisplay(inv.tglJto)}</span></td>
+                    <td class="p-3 text-center font-bold">${(inv.bookingIds || []).length} Order</td>
                     <td class="p-3 text-right font-mono font-bold">${formatRupiah(inv.totalTagihan)}</td>
                     <td class="p-3"><span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${inv.status === 'Lunas' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${escapeHtml(inv.status)}</span></td>
+                    <td class="p-3 text-center space-x-1 whitespace-nowrap">
+                      ${inv.status !== 'Lunas' ? `<button type="button" onclick="settleErpInvoice('${inv.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">Lunasi</button>` : ''}
+                      <button type="button" onclick="openInvoicePdfPreview('${inv.id}')" class="px-2.5 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Preview PDF</button>
+                    </td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -1849,6 +1982,264 @@
           ${renderPaginationBar(pg, 'invoice', false)}
         </div>
       `;
+    }
+
+    function openCreateInvoiceModal() {
+      const unbilled = (appState.bookings || []).filter(b => !b.noInvoice || b.noInvoice === '-');
+      if (unbilled.length === 0) {
+        showToast('Semua booking sudah memiliki nomor invoice.', 'warning');
+        return;
+      }
+      const customers = [...new Set(unbilled.map(b => b.konsumen))];
+      const firstCust = customers[0];
+      const today = getTodayISO();
+      const jto = new Date(Date.now() + 15 * 86400000).toISOString().slice(0, 10);
+      const noInv = `INV/AKL/${today.slice(0, 4)}/${today.slice(5, 7)}/${String((appState.invoices || []).length + 1).padStart(4, '0')}`;
+
+      openModal(
+        'Terbitkan Multi-Invoice Baru',
+        `
+          <form id="createInvForm" onsubmit="saveErpInvoice(event)" class="space-y-4 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label class="block font-semibold mb-1">Nomor Invoice *</label><input type="text" name="noInvoice" value="${noInv}" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono font-bold" required /></div>
+              <div><label class="block font-semibold mb-1">Tanggal Invoice *</label><input type="date" name="tglInv" value="${today}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Jatuh Tempo *</label><input type="date" name="tglJto" value="${jto}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div>
+              <label class="block font-semibold mb-1">Konsumen *</label>
+              <select name="konsumen" onchange="renderCreateInvChecklist(this.value)" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white font-semibold">
+                ${customers.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('')}
+              </select>
+            </div>
+            <div id="createInvChecklist" class="border border-stone-200 rounded-2xl max-h-52 overflow-y-auto divide-y divide-stone-100"></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">PPN (%)</label><input type="number" step="0.1" name="ppnPct" value="1.1" class="w-full px-3 py-2 rounded-xl border border-stone-300" /></div>
+              <div><label class="block font-semibold mb-1">Potongan PPh 23 (%)</label><input type="number" step="0.1" name="pphPct" value="2" class="w-full px-3 py-2 rounded-xl border border-stone-300" /></div>
+            </div>
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Terbitkan Invoice</button>
+            </div>
+          </form>
+        `
+      );
+      renderCreateInvChecklist(firstCust);
+    }
+
+    function renderCreateInvChecklist(cust) {
+      const box = document.getElementById('createInvChecklist');
+      if (!box) return;
+      const list = (appState.bookings || []).filter(b => (!b.noInvoice || b.noInvoice === '-') && b.konsumen === cust);
+      box.innerHTML = list.map(b => `
+        <label class="flex items-center justify-between p-3 hover:bg-ivory-50 cursor-pointer">
+          <div class="flex items-center gap-2.5">
+            <input type="checkbox" name="invBkgIds" value="${b.id}" checked class="w-4 h-4" />
+            <div><strong class="font-mono">${escapeHtml(b.idbooking)}</strong> (${formatDateDisplay(b.tanggal)}) • ${escapeHtml(b.origin)} &rarr; ${escapeHtml(b.destinasi)}</div>
+          </div>
+          <div class="font-mono font-bold">${formatRupiah(b.totalSelling)}</div>
+        </label>
+      `).join('');
+    }
+
+    function saveErpInvoice(e) {
+      e.preventDefault();
+      const f = e.target;
+      const checked = Array.from(f.querySelectorAll('input[name="invBkgIds"]:checked')).map(x => x.value);
+      if (checked.length === 0) {
+        showToast('Pilih minimal 1 booking.', 'warning');
+        return;
+      }
+      const noInvoice = f.noInvoice.value.trim();
+      const tglInv = f.tglInv.value;
+      const tglJto = f.tglJto.value;
+      const konsumen = f.konsumen.value;
+      const ppnPct = parseNumber(f.ppnPct.value);
+      const pphPct = parseNumber(f.pphPct.value);
+
+      let sub = 0;
+      checked.forEach(bid => {
+        const b = (appState.bookings || []).find(x => x.id === bid);
+        if (b) {
+          sub += parseNumber(b.totalSelling);
+          b.noInvoice = noInvoice;
+          b.tglInv = tglInv;
+          b.tglJto = tglJto;
+        }
+      });
+
+      const ppnNominal = Math.round(sub * ppnPct / 100);
+      const pphNominal = Math.round(sub * pphPct / 100);
+      const totalTagihan = sub + ppnNominal - pphNominal;
+
+      appState.invoices = appState.invoices || [];
+      appState.invoices.unshift({
+        id: generateUID('INV'),
+        noInvoice, konsumen, tglInv, tglJto,
+        bookingIds: checked,
+        subtotalSelling: sub,
+        ppnPct, ppnNominal, pphPct, pphNominal,
+        totalTagihan,
+        status: 'Belum Lunas',
+        tglBayar: '',
+        nominalPembayaran: 0
+      });
+
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast(`Invoice ${noInvoice} berhasil diterbitkan.`, 'success');
+    }
+
+    function settleErpInvoice(invId) {
+      const inv = (appState.invoices || []).find(i => i.id === invId);
+      if (!inv) return;
+      const today = getTodayISO();
+      inv.status = 'Lunas';
+      inv.tglBayar = today;
+      inv.nominalPembayaran = inv.totalTagihan;
+      (inv.bookingIds || []).forEach(bid => {
+        const b = (appState.bookings || []).find(x => x.id === bid);
+        if (b) {
+          b.tglBayar = today;
+          b.nominalPembayaran = b.totalSelling;
+        }
+      });
+      upsertErpJournal({
+        ref: `INV-PAY-${inv.noInvoice}`,
+        tanggal: today,
+        keterangan: `Pelunasan Invoice ${inv.noInvoice} - ${inv.konsumen}`,
+        entries: [
+          { akun: COA.KAS_BANK, debit: inv.totalTagihan, kredit: 0 },
+          ...(inv.pphNominal > 0 ? [{ akun: COA.PAJAK_DIMUKA, debit: inv.pphNominal, kredit: 0 }] : []),
+          { akun: COA.PIUTANG_USAHA, debit: 0, kredit: inv.subtotalSelling },
+          ...(inv.ppnNominal > 0 ? [{ akun: COA.HUTANG_PAJAK, debit: 0, kredit: inv.ppnNominal }] : [])
+        ]
+      });
+      saveState();
+      renderCurrentPage();
+      showToast(`Invoice ${inv.noInvoice} dilunasi & dijurnal.`, 'success');
+    }
+
+    function buildInvoiceEditorialHtml(inv) {
+      const co = appState.company || DEFAULT_STATE.company;
+      const rows = (appState.bookings || []).filter(b => (inv.bookingIds || []).includes(b.id));
+      return `
+        <div id="invoicePdfTarget" style="background:#FAF8F5;color:#1C1917;padding:32px;font-family:'Inter',sans-serif;border-radius:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:18px;">
+            <div>
+              <div style="font-size:20px;font-weight:800;color:#0F2557;letter-spacing:-0.5px;">AMANAH <span style="color:#EA580C;font-size:12px;display:block;letter-spacing:2px;">KREASI LOGISTIK</span></div>
+              <div style="margin-top:10px;font-size:11px;line-height:1.5;color:#292524;">
+                <strong>${escapeHtml(co.name)}</strong><br/>
+                ${escapeHtml(co.address1)}<br/>
+                Telp: ${escapeHtml(co.phone)} | Email: ${escapeHtml(co.email)}<br/>
+                NPWP: ${escapeHtml(co.npwp)}
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:32px;font-weight:800;color:#0F2557;letter-spacing:1px;">INVOICE</div>
+              <table style="margin-top:8px;font-size:11px;text-align:left;border-collapse:collapse;">
+                <tr><td style="padding:2px 12px 2px 0;color:#57534E;">Invoice No:</td><td style="font-weight:700;text-align:right;">${escapeHtml(inv.noInvoice)}</td></tr>
+                <tr><td style="padding:2px 12px 2px 0;color:#57534E;">Tanggal / Date:</td><td style="font-weight:700;text-align:right;">${formatDateDisplay(inv.tglInv)}</td></tr>
+                <tr><td style="padding:2px 12px 2px 0;color:#57534E;">Jatuh Tempo:</td><td style="font-weight:700;text-align:right;">${formatDateDisplay(inv.tglJto)}</td></tr>
+                <tr><td style="padding:2px 12px 2px 0;color:#57534E;">Metode:</td><td style="font-weight:700;text-align:right;">Transfer Bank</td></tr>
+              </table>
+            </div>
+          </div>
+          <div style="height:3px;background:#EA580C;margin:14px 0;"></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;font-size:11px;margin-bottom:18px;">
+            <div style="border-right:1px solid #D6D3D1;padding-right:16px;">
+              <div style="font-weight:700;color:#1C1917;margin-bottom:4px;">KEPADA / BILL TO:</div>
+              <div style="font-size:13px;font-weight:800;color:#0F2557;">${escapeHtml(inv.konsumen)}</div>
+            </div>
+            <div>
+              <div style="font-weight:700;color:#1C1917;margin-bottom:4px;">RINGKASAN TAGIHAN / SUMMARY:</div>
+              <div>Status: <strong>${inv.status === 'Lunas' ? 'LUNAS (PAID)' : 'BELUM DIBAYAR (PENDING)'}</strong></div>
+              <div>Total Booking: <strong>${rows.length} Booking Orders</strong></div>
+              <div>Mata Uang: <strong>IDR (Rupiah)</strong></div>
+            </div>
+          </div>
+          <table style="width:100%;border-collapse:collapse;font-size:11px;margin-bottom:14px;">
+            <thead>
+              <tr style="background:#EA580C;color:#FFFFFF;">
+                <th style="padding:8px;border:1px solid #C2410C;">NO</th>
+                <th style="padding:8px;border:1px solid #C2410C;">ID BOOKING</th>
+                <th style="padding:8px;border:1px solid #C2410C;">TANGGAL</th>
+                <th style="padding:8px;border:1px solid #C2410C;">SURAT JALAN</th>
+                <th style="padding:8px;border:1px solid #C2410C;">UNIT / NOPOL</th>
+                <th style="padding:8px;border:1px solid #C2410C;">RUTE &amp; DESTINASI</th>
+                <th style="padding:8px;border:1px solid #C2410C;text-align:right;">JUMLAH (IDR)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map((b, i) => `
+                <tr style="background:${i % 2 === 1 ? '#FFF7ED' : '#FFFFFF'};">
+                  <td style="padding:7px;border:1px solid #FDBA74;text-align:center;">${i + 1}</td>
+                  <td style="padding:7px;border:1px solid #FDBA74;font-weight:700;">${escapeHtml(b.idbooking)}</td>
+                  <td style="padding:7px;border:1px solid #FDBA74;text-align:center;">${formatDateDisplay(b.tanggal)}</td>
+                  <td style="padding:7px;border:1px solid #FDBA74;">${escapeHtml(b.nomorSuratJalan || '-')}</td>
+                  <td style="padding:7px;border:1px solid #FDBA74;">${escapeHtml(b.nopol)}</td>
+                  <td style="padding:7px;border:1px solid #FDBA74;">${escapeHtml(b.origin)} &rarr; ${escapeHtml(b.destinasi)}</td>
+                  <td style="padding:7px;border:1px solid #FDBA74;text-align:right;font-weight:600;">${Math.round(parseNumber(b.totalSelling)).toLocaleString('id-ID')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+          <div style="display:flex;justify-content:flex-end;margin-bottom:18px;">
+            <table style="width:290px;border-collapse:collapse;font-size:11px;">
+              <tr><td style="padding:5px 8px;border-bottom:1px solid #FDBA74;">Subtotal</td><td style="padding:5px 8px;border-bottom:1px solid #FDBA74;text-align:right;font-weight:700;">${formatRupiah(inv.subtotalSelling)}</td></tr>
+              <tr><td style="padding:5px 8px;border-bottom:1px solid #FDBA74;">PPN (${inv.ppnPct || 0}%)</td><td style="padding:5px 8px;border-bottom:1px solid #FDBA74;text-align:right;">${formatRupiah(inv.ppnNominal)}</td></tr>
+              <tr><td style="padding:5px 8px;border-bottom:1px solid #FDBA74;">PPh 23 (${inv.pphPct || 0}%)</td><td style="padding:5px 8px;border-bottom:1px solid #FDBA74;text-align:right;">(${formatRupiah(inv.pphNominal)})</td></tr>
+              <tr style="border-bottom:2px solid #EA580C;font-size:12px;font-weight:800;"><td style="padding:7px 8px;">Total Tagihan:</td><td style="padding:7px 8px;text-align:right;">${formatRupiah(inv.totalTagihan)}</td></tr>
+            </table>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:20px;font-size:11px;margin-top:12px;">
+            <div>
+              <div style="font-weight:700;">Terbilang:</div>
+              <div style="margin-bottom:10px;font-style:italic;">${terbilangIDR(inv.totalTagihan)}</div>
+              <div style="font-weight:700;">Informasi Pembayaran (Bank Details):</div>
+              <div>${escapeHtml(co.bankName)}<br/>No. Rekening: <strong>${escapeHtml(co.bankAcc)}</strong><br/>A/N: <strong>${escapeHtml(co.bankHolder)}</strong></div>
+            </div>
+            <div style="text-align:right;">
+              <div>Hormat Kami,</div>
+              <div style="font-weight:800;">${escapeHtml(co.name)}</div>
+              <div style="height:56px;"></div>
+              <div style="font-weight:700;border-top:1px solid #78716C;padding-top:4px;">Finance &amp; Billing Department</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function openInvoicePdfPreview(invId) {
+      const inv = (appState.invoices || []).find(i => i.id === invId);
+      if (!inv) return;
+      const html = buildInvoiceEditorialHtml(inv);
+      document.getElementById('pdfInvoicePrintContainer').innerHTML = html;
+      openModal(
+        `Preview Dokumen PDF Invoice — ${inv.noInvoice}`,
+        `<div class="overflow-x-auto">${html}</div>`,
+        `
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 text-xs font-semibold">Tutup</button>
+          <button type="button" onclick="downloadInvoicePdfFile('${inv.noInvoice}')" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Download PDF</button>
+          <button type="button" onclick="window.print()" class="px-4 py-2 rounded-xl bg-terracotta-600 text-white text-xs font-bold">Cetak / Print PDF</button>
+        `,
+        'max-w-4xl'
+      );
+    }
+
+    function downloadInvoicePdfFile(noInv) {
+      const el = document.getElementById('invoicePdfTarget');
+      if (!el || typeof html2pdf === 'undefined') {
+        window.print();
+        return;
+      }
+      html2pdf().set({
+        margin: 8,
+        filename: `${String(noInv).replace(/[\/\\]+/g, '_')}.pdf`,
+        image: { type: 'jpeg', quality: 0.98 },
+        html2canvas: { scale: 2 },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+      }).from(el).save();
     }
 
     function renderBiayaOrderErpView() {
@@ -1901,9 +2292,605 @@
       if (!b) return;
       b.vendorPayStatus = targetStatus;
       b.vendorPayDate = getTodayISO();
+      syncErpBookingJournal(b);
       saveState();
       renderCurrentPage();
       showToast(`Status pembayaran vendor ${b.idbooking} diperbarui ke ${targetStatus}.`, 'success');
+    }
+
+    // 5A. BIAYA OPERASIONAL
+    function renderBiayaOperasionalErpView() {
+      const list = appState.biayaOperasional || [];
+      const pg = paginateItems(list, 'biayaOperasional');
+      const total = list.reduce((s, x) => s + parseNumber(x.nominal), 0);
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onsubmit="addErpBiayaOperasional(event)" class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-3.5 text-xs h-fit">
+            <h4 class="font-display font-bold text-espresso-900 text-sm">Catat Biaya Operasional Baru</h4>
+            <div><label class="block font-semibold mb-1">Tanggal *</label><input type="date" name="tanggal" value="${getTodayISO()}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div>
+              <label class="block font-semibold mb-1">Akun Beban *</label>
+              <select name="akunBeban" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white">
+                <option value="${COA.BEBAN_OPERASIONAL}">${COA.BEBAN_OPERASIONAL}</option>
+                <option value="${COA.BEBAN_LAIN}">${COA.BEBAN_LAIN}</option>
+              </select>
+            </div>
+            <div><label class="block font-semibold mb-1">Keterangan *</label><input type="text" name="keterangan" placeholder="ATK, tol kantor, kurir dokumen..." class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div><label class="block font-semibold mb-1">Nominal (Rp) *</label><input type="number" name="nominal" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white font-bold cursor-pointer">Simpan &amp; Posting Jurnal</button>
+          </form>
+
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+            <div class="p-4 border-b border-stone-200 flex items-center justify-between">
+              <span class="font-display font-bold text-espresso-900 text-sm">Riwayat Biaya Operasional</span>
+              <span class="font-mono font-bold text-rose-700 text-xs">Total: ${formatRupiah(total)}</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
+                  <tr><th class="p-3">Tanggal</th><th class="p-3">Akun</th><th class="p-3">Keterangan</th><th class="p-3 text-right">Nominal</th><th class="p-3 text-center">Aksi</th></tr>
+                </thead>
+                <tbody class="divide-y divide-stone-100">
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada catatan biaya operasional.</td></tr>` : pg.slice.map(x => `
+                    <tr>
+                      <td class="p-3 whitespace-nowrap">${formatDateDisplay(x.tanggal)}</td>
+                      <td class="p-3 text-[11px] text-stone-500">${escapeHtml(x.akunBeban)}</td>
+                      <td class="p-3 font-semibold">${escapeHtml(x.keterangan)}</td>
+                      <td class="p-3 text-right font-mono font-bold">${formatRupiah(x.nominal)}</td>
+                      <td class="p-3 text-center"><button type="button" onclick="deleteErpBiayaOperasional('${x.id}')" class="text-rose-600 hover:underline font-semibold cursor-pointer">Hapus</button></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${renderPaginationBar(pg, 'biayaOperasional', false)}
+          </div>
+        </div>
+      `;
+    }
+
+    function addErpBiayaOperasional(e) {
+      e.preventDefault();
+      const f = e.target;
+      const item = {
+        id: generateUID('OPS'),
+        tanggal: f.tanggal.value,
+        akunBeban: f.akunBeban.value,
+        keterangan: f.keterangan.value.trim(),
+        nominal: parseNumber(f.nominal.value)
+      };
+      appState.biayaOperasional = appState.biayaOperasional || [];
+      appState.biayaOperasional.unshift(item);
+      upsertErpJournal({
+        ref: item.id,
+        tanggal: item.tanggal,
+        keterangan: `Biaya Operasional: ${item.keterangan}`,
+        entries: [
+          { akun: item.akunBeban, debit: item.nominal, kredit: 0 },
+          { akun: COA.KAS_BANK, debit: 0, kredit: item.nominal }
+        ]
+      });
+      saveState();
+      renderCurrentPage();
+      showToast('Biaya operasional berhasil disimpan & dijurnal.', 'success');
+    }
+
+    function deleteErpBiayaOperasional(id) {
+      appState.biayaOperasional = (appState.biayaOperasional || []).filter(x => x.id !== id);
+      appState.jurnal = (appState.jurnal || []).filter(j => j.ref !== id);
+      saveState();
+      renderCurrentPage();
+      showToast('Data biaya operasional dihapus.', 'info');
+    }
+
+    // 5B. BIAYA RUTIN BULANAN
+    function renderBiayaRutinErpView() {
+      const list = appState.biayaRutin || [];
+      const pg = paginateItems(list, 'biayaRutin');
+      const curPeriod = getTodayISO().slice(0, 7);
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onsubmit="addErpBiayaRutin(event)" class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-3.5 text-xs h-fit">
+            <h4 class="font-display font-bold text-espresso-900 text-sm">Tambah Jadwal Biaya Rutin</h4>
+            <div><label class="block font-semibold mb-1">Nama Biaya Rutin *</label><input type="text" name="nama" placeholder="Sewa Kantor, Internet, Listrik..." class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div>
+              <label class="block font-semibold mb-1">Akun Beban *</label>
+              <select name="akunBeban" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white">
+                <option value="${COA.BEBAN_SEWA_KANTOR}">${COA.BEBAN_SEWA_KANTOR}</option>
+                <option value="${COA.BEBAN_OPERASIONAL}">${COA.BEBAN_OPERASIONAL}</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Nominal / Bulan *</label><input type="number" name="nominal" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+              <div><label class="block font-semibold mb-1">Tgl Jatuh Tempo</label><input type="number" name="tglJatuhTempo" min="1" max="31" value="10" class="w-full px-3 py-2 rounded-xl border border-stone-300" /></div>
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white font-bold cursor-pointer">Simpan Biaya Rutin</button>
+          </form>
+
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+            <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900 text-sm">Daftar Biaya Rutin Bulanan (Periode: ${curPeriod})</div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
+                  <tr><th class="p-3">Nama Biaya</th><th class="p-3">Akun Beban</th><th class="p-3 text-center">Jatuh Tempo</th><th class="p-3 text-right">Nominal</th><th class="p-3 text-center">Posting Jurnal</th></tr>
+                </thead>
+                <tbody class="divide-y divide-stone-100">
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada jadwal biaya rutin bulanan.</td></tr>` : pg.slice.map(r => {
+                    const posted = r.lastPostedPeriod === curPeriod;
+                    return `
+                      <tr>
+                        <td class="p-3 font-semibold">${escapeHtml(r.nama)}</td>
+                        <td class="p-3 text-[11px] text-stone-500">${escapeHtml(r.akunBeban)}</td>
+                        <td class="p-3 text-center">Tgl ${r.tglJatuhTempo || 1}</td>
+                        <td class="p-3 text-right font-mono font-bold">${formatRupiah(r.nominal)}</td>
+                        <td class="p-3 text-center">
+                          <button type="button" onclick="postErpBiayaRutin('${r.id}')" class="px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${posted ? 'bg-emerald-100 text-emerald-800' : 'bg-espresso-900 text-white'}">
+                            ${posted ? 'Terposting (' + curPeriod + ')' : 'Posting Bulan Ini'}
+                          </button>
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${renderPaginationBar(pg, 'biayaRutin', false)}
+          </div>
+        </div>
+      `;
+    }
+
+    function addErpBiayaRutin(e) {
+      e.preventDefault();
+      const f = e.target;
+      appState.biayaRutin = appState.biayaRutin || [];
+      appState.biayaRutin.push({
+        id: generateUID('RTN'),
+        nama: f.nama.value.trim(),
+        akunBeban: f.akunBeban.value,
+        nominal: parseNumber(f.nominal.value),
+        tglJatuhTempo: parseNumber(f.tglJatuhTempo.value) || 10,
+        lastPostedPeriod: ''
+      });
+      saveState();
+      renderCurrentPage();
+      showToast('Biaya rutin bulanan ditambahkan.', 'success');
+    }
+
+    function postErpBiayaRutin(id) {
+      const r = (appState.biayaRutin || []).find(x => x.id === id);
+      if (!r) return;
+      const period = getTodayISO().slice(0, 7);
+      upsertErpJournal({
+        ref: `RTN-${r.id}-${period}`,
+        tanggal: getTodayISO(),
+        keterangan: `Pembayaran Biaya Rutin (${period}): ${r.nama}`,
+        entries: [
+          { akun: r.akunBeban, debit: r.nominal, kredit: 0 },
+          { akun: COA.KAS_BANK, debit: 0, kredit: r.nominal }
+        ]
+      });
+      r.lastPostedPeriod = period;
+      saveState();
+      renderCurrentPage();
+      showToast(`Biaya rutin "${r.nama}" berhasil diposting ke Jurnal.`, 'success');
+    }
+
+    // 5C. RENTAL ARMADA BULANAN
+    function renderRentalArmadaErpView() {
+      const list = appState.rentalArmada || [];
+      const pg = paginateItems(list, 'rentalArmada');
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onsubmit="addErpRentalArmada(event)" class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-3 text-xs h-fit">
+            <h4 class="font-display font-bold text-espresso-900 text-sm">Tambah Armada Rental Bulanan</h4>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Kode Unit *</label><input type="text" name="kode" placeholder="ORG-01" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Nopol *</label><input type="text" name="nopol" placeholder="B 9XXX XXX" class="w-full px-3 py-2 rounded-xl border border-stone-300 uppercase" required /></div>
+            </div>
+            <div><label class="block font-semibold mb-1">Tipe Unit *</label><input type="text" name="tipeUnit" placeholder="CDD Box / Wingbox" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div><label class="block font-semibold mb-1">Mitra / Investor *</label><input type="text" name="mitra" placeholder="Nama Perusahaan Mitra" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div><label class="block font-semibold mb-1">Sewa Bulanan (Rp) *</label><input type="number" name="sewaBulanan" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Mulai</label><input type="date" name="tglMulai" value="${getTodayISO()}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Akhir</label><input type="date" name="tglAkhir" value="2026-12-31" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white font-bold cursor-pointer">Simpan Armada</button>
+          </form>
+
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+            <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900 text-sm">Daftar Armada Rental Bulanan (${list.length})</div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
+                  <tr><th class="p-3">Nopol / Kode</th><th class="p-3">Tipe &amp; Mitra</th><th class="p-3">Kontrak</th><th class="p-3 text-right">Sewa / Bulan</th><th class="p-3 text-center">Jurnal</th></tr>
+                </thead>
+                <tbody class="divide-y divide-stone-100">
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada armada rental bulanan terdaftar.</td></tr>` : pg.slice.map(a => `
+                    <tr>
+                      <td class="p-3"><strong class="font-mono text-terracotta-700">${escapeHtml(a.nopol)}</strong><div class="text-[11px] text-stone-400">${escapeHtml(a.kode)}</div></td>
+                      <td class="p-3"><strong>${escapeHtml(a.tipeUnit)}</strong><div class="text-[11px] text-stone-500">${escapeHtml(a.mitra)}</div></td>
+                      <td class="p-3 text-[11px]">${formatDateDisplay(a.tglMulai)} s/d ${formatDateDisplay(a.tglAkhir)}</td>
+                      <td class="p-3 text-right font-mono font-bold">${formatRupiah(a.sewaBulanan)}</td>
+                      <td class="p-3 text-center"><button type="button" onclick="postErpRentalArmada('${a.id}')" class="px-3 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Posting Sewa</button></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${renderPaginationBar(pg, 'rentalArmada', false)}
+          </div>
+        </div>
+      `;
+    }
+
+    function addErpRentalArmada(e) {
+      e.preventDefault();
+      const f = e.target;
+      appState.rentalArmada = appState.rentalArmada || [];
+      appState.rentalArmada.push({
+        id: generateUID('ARM'),
+        kode: f.kode.value.trim(),
+        nopol: f.nopol.value.trim().toUpperCase(),
+        tipeUnit: f.tipeUnit.value.trim(),
+        mitra: f.mitra.value.trim(),
+        sewaBulanan: parseNumber(f.sewaBulanan.value),
+        tglMulai: f.tglMulai.value,
+        tglAkhir: f.tglAkhir.value
+      });
+      saveState();
+      renderCurrentPage();
+      showToast('Armada rental bulanan berhasil ditambahkan.', 'success');
+    }
+
+    function postErpRentalArmada(id) {
+      const a = (appState.rentalArmada || []).find(x => x.id === id);
+      if (!a) return;
+      const period = getTodayISO().slice(0, 7);
+      upsertErpJournal({
+        ref: `RENT-${a.id}-${period}`,
+        tanggal: getTodayISO(),
+        keterangan: `Sewa Armada Bulanan (${period}) ${a.nopol} - ${a.mitra}`,
+        entries: [
+          { akun: COA.BEBAN_SEWA_ARMADA, debit: a.sewaBulanan, kredit: 0 },
+          { akun: COA.KAS_BANK, debit: 0, kredit: a.sewaBulanan }
+        ]
+      });
+      saveState();
+      renderCurrentPage();
+      showToast(`Sewa armada ${a.nopol} (${period}) diposting ke Jurnal.`, 'success');
+    }
+
+    // 5D. DATA KARYAWAN & GAJI
+    function renderKaryawanErpView() {
+      const list = appState.karyawan || [];
+      const pg = paginateItems(list, 'karyawan');
+      const totalGaji = list.reduce((s, k) => s + parseNumber(k.gajiBulanan), 0);
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onsubmit="addErpKaryawan(event)" class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-3 text-xs h-fit">
+            <h4 class="font-display font-bold text-espresso-900 text-sm">Tambah Data Karyawan</h4>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">NIK *</label><input type="text" name="nik" placeholder="AKL-01" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Nama *</label><input type="text" name="nama" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div><label class="block font-semibold mb-1">Jabatan *</label><input type="text" name="jabatan" placeholder="Operasional / Admin / Driver" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block font-semibold mb-1">Status Kontrak</label>
+                <select name="statusKontrak" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white">
+                  <option value="PKWT (Kontrak)">PKWT (Kontrak)</option>
+                  <option value="PKWTT (Tetap)">PKWTT (Tetap)</option>
+                </select>
+              </div>
+              <div><label class="block font-semibold mb-1">Berlaku s/d</label><input type="date" name="berlakuSampai" value="2026-12-31" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div><label class="block font-semibold mb-1">Gaji Bulanan (Rp) *</label><input type="number" name="gajiBulanan" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white font-bold cursor-pointer">Simpan Karyawan</button>
+          </form>
+
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+            <div class="p-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="font-display font-bold text-espresso-900 text-sm">Data Karyawan &amp; Payroll</div>
+                <div class="text-[11px] text-stone-500">Total Beban Gaji: <strong>${formatRupiah(totalGaji)}</strong> / bulan</div>
+              </div>
+              ${list.length > 0 ? `<button type="button" onclick="postErpAllPayroll()" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer">Posting Gaji Bulan Ini</button>` : ''}
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
+                  <tr><th class="p-3">NIK / Nama</th><th class="p-3">Jabatan</th><th class="p-3">Kontrak</th><th class="p-3 text-right">Gaji Bulanan</th></tr>
+                </thead>
+                <tbody class="divide-y divide-stone-100">
+                  ${pg.slice.length === 0 ? `<tr><td colspan="4" class="p-8 text-center text-stone-400">Belum ada data karyawan.</td></tr>` : pg.slice.map(k => `
+                    <tr>
+                      <td class="p-3"><strong>${escapeHtml(k.nama)}</strong><div class="font-mono text-[11px] text-stone-400">${escapeHtml(k.nik)}</div></td>
+                      <td class="p-3">${escapeHtml(k.jabatan)}</td>
+                      <td class="p-3">${escapeHtml(k.statusKontrak)} <div class="text-[10px] text-stone-400">s/d ${formatDateDisplay(k.berlakuSampai)}</div></td>
+                      <td class="p-3 text-right font-mono font-bold">${formatRupiah(k.gajiBulanan)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${renderPaginationBar(pg, 'karyawan', false)}
+          </div>
+        </div>
+      `;
+    }
+
+    function addErpKaryawan(e) {
+      e.preventDefault();
+      const f = e.target;
+      appState.karyawan = appState.karyawan || [];
+      appState.karyawan.push({
+        id: generateUID('KAR'),
+        nik: f.nik.value.trim(),
+        nama: f.nama.value.trim(),
+        jabatan: f.jabatan.value.trim(),
+        statusKontrak: f.statusKontrak.value,
+        berlakuSampai: f.berlakuSampai.value,
+        gajiBulanan: parseNumber(f.gajiBulanan.value)
+      });
+      saveState();
+      renderCurrentPage();
+      showToast('Data karyawan berhasil disimpan.', 'success');
+    }
+
+    function postErpAllPayroll() {
+      const total = (appState.karyawan || []).reduce((s, k) => s + parseNumber(k.gajiBulanan), 0);
+      if (total <= 0) return;
+      const period = getTodayISO().slice(0, 7);
+      upsertErpJournal({
+        ref: `PAYROLL-${period}`,
+        tanggal: getTodayISO(),
+        keterangan: `Pembayaran Gaji Karyawan Periode ${period}`,
+        entries: [
+          { akun: COA.BEBAN_GAJI, debit: total, kredit: 0 },
+          { akun: COA.KAS_BANK, debit: 0, kredit: total }
+        ]
+      });
+      saveState();
+      renderCurrentPage();
+      showToast(`Beban gaji (${formatRupiah(total)}) periode ${period} diposting ke Jurnal.`, 'success');
+    }
+
+    // 5E. DAFTAR AKTIVA TETAP
+    function renderAktivaErpView() {
+      const list = appState.aktiva || [];
+      const pg = paginateItems(list, 'aktiva');
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <form onsubmit="addErpAktiva(event)" class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-3 text-xs h-fit">
+            <h4 class="font-display font-bold text-espresso-900 text-sm">Tambah Aktiva Tetap</h4>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Kode Aset *</label><input type="text" name="kode" placeholder="FA-01" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Tgl Perolehan *</label><input type="date" name="tglPerolehan" value="${getTodayISO()}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div><label class="block font-semibold mb-1">Nama Aktiva *</label><input type="text" name="nama" placeholder="Unit Truk / Komputer Kantor" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div><label class="block font-semibold mb-1">Harga Perolehan (Rp) *</label><input type="number" name="hargaPerolehan" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Umur (Bulan)</label><input type="number" name="umurBulan" value="60" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Nilai Residu (Rp)</label><input type="number" name="nilaiResidu" value="0" min="0" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" /></div>
+            </div>
+            <button type="submit" class="w-full py-2.5 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white font-bold cursor-pointer">Simpan Aktiva</button>
+          </form>
+
+          <div class="lg:col-span-2 bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+            <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900 text-sm">Daftar Aktiva Tetap &amp; Penyusutan (${list.length})</div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
+                  <tr><th class="p-3">Kode / Nama Aset</th><th class="p-3 text-right">Harga Perolehan</th><th class="p-3 text-right">Akum. Susut</th><th class="p-3 text-right">Nilai Buku</th><th class="p-3 text-center">Penyusutan</th></tr>
+                </thead>
+                <tbody class="divide-y divide-stone-100">
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada data aktiva tetap.</td></tr>` : pg.slice.map(a => {
+                    const nb = Math.max(0, parseNumber(a.hargaPerolehan) - parseNumber(a.akumPenyusutan));
+                    return `
+                      <tr>
+                        <td class="p-3"><strong>${escapeHtml(a.nama)}</strong><div class="text-[11px] text-stone-400">${escapeHtml(a.kode)} • ${formatDateDisplay(a.tglPerolehan)}</div></td>
+                        <td class="p-3 text-right font-mono">${formatRupiah(a.hargaPerolehan)}</td>
+                        <td class="p-3 text-right font-mono text-rose-600">${formatRupiah(a.akumPenyusutan)}</td>
+                        <td class="p-3 text-right font-mono font-bold text-blue-700">${formatRupiah(nb)}</td>
+                        <td class="p-3 text-center"><button type="button" onclick="depreciateErpAktiva('${a.id}')" class="px-3 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Susutkan Bln Ini</button></td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${renderPaginationBar(pg, 'aktiva', false)}
+          </div>
+        </div>
+      `;
+    }
+
+    function addErpAktiva(e) {
+      e.preventDefault();
+      const f = e.target;
+      const item = {
+        id: generateUID('AST'),
+        kode: f.kode.value.trim(),
+        tglPerolehan: f.tglPerolehan.value,
+        nama: f.nama.value.trim(),
+        hargaPerolehan: parseNumber(f.hargaPerolehan.value),
+        umurBulan: parseNumber(f.umurBulan.value) || 60,
+        nilaiResidu: parseNumber(f.nilaiResidu.value),
+        akumPenyusutan: 0
+      };
+      appState.aktiva = appState.aktiva || [];
+      appState.aktiva.push(item);
+      upsertErpJournal({
+        ref: `ASSET-ACQ-${item.id}`,
+        tanggal: item.tglPerolehan,
+        keterangan: `Perolehan Aktiva Tetap: ${item.nama} (${item.kode})`,
+        entries: [
+          { akun: COA.AKTIVA_TETAP, debit: item.hargaPerolehan, kredit: 0 },
+          { akun: COA.KAS_BANK, debit: 0, kredit: item.hargaPerolehan }
+        ]
+      });
+      saveState();
+      renderCurrentPage();
+      showToast('Aktiva tetap berhasil ditambahkan & dijurnal.', 'success');
+    }
+
+    function depreciateErpAktiva(id) {
+      const a = (appState.aktiva || []).find(x => x.id === id);
+      if (!a) return;
+      const monthly = Math.max(0, Math.round((parseNumber(a.hargaPerolehan) - parseNumber(a.nilaiResidu)) / (parseNumber(a.umurBulan) || 60)));
+      const period = getTodayISO().slice(0, 7);
+      a.akumPenyusutan = parseNumber(a.akumPenyusutan) + monthly;
+      upsertErpJournal({
+        ref: `DEPR-${a.id}-${period}`,
+        tanggal: getTodayISO(),
+        keterangan: `Penyusutan Aktiva (${period}): ${a.nama}`,
+        entries: [
+          { akun: COA.BEBAN_PENYUSUTAN, debit: monthly, kredit: 0 },
+          { akun: COA.AKUM_PENYUSUTAN, debit: 0, kredit: monthly }
+        ]
+      });
+      saveState();
+      renderCurrentPage();
+      showToast(`Penyusutan ${a.nama} sebesar ${formatRupiah(monthly)} dijurnal.`, 'success');
+    }
+
+    // 5F. JURNAL UMUM OTOMATIS
+    function renderJurnalErpView() {
+      const journals = appState.jurnal || [];
+      const pg = paginateItems(journals, 'jurnal');
+      let totD = 0, totK = 0;
+      journals.forEach(j => (j.entries || []).forEach(e => { totD += parseNumber(e.debit); totK += parseNumber(e.kredit); }));
+
+      return `
+        <div class="space-y-4">
+          <div class="bg-white p-4 rounded-2xl border border-stone-200 shadow-xs flex flex-wrap items-center justify-between gap-4 text-xs">
+            <div class="flex gap-6">
+              <div><span class="text-stone-400 block">Total Debit</span><strong class="font-mono text-base">${formatRupiah(totD)}</strong></div>
+              <div><span class="text-stone-400 block">Total Kredit</span><strong class="font-mono text-base">${formatRupiah(totK)}</strong></div>
+            </div>
+            <span class="px-3 py-1 rounded-full font-bold ${Math.round(totD) === Math.round(totK) ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">
+              ${Math.round(totD) === Math.round(totK) ? 'NERACA JURNAL BALANCE' : 'SELISIH: ' + formatRupiah(totD - totK)}
+            </span>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
+                  <tr><th class="p-3">Tanggal</th><th class="p-3">Ref</th><th class="p-3">Akun &amp; Keterangan</th><th class="p-3 text-right">Debit</th><th class="p-3 text-right">Kredit</th></tr>
+                </thead>
+                <tbody class="divide-y divide-stone-200">
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada catatan jurnal umum.</td></tr>` : pg.slice.map(j => `
+                    <tr>
+                      <td class="p-3 align-top whitespace-nowrap">${formatDateDisplay(j.tanggal)}</td>
+                      <td class="p-3 align-top font-mono font-bold text-terracotta-700 whitespace-nowrap">${escapeHtml(j.ref)}</td>
+                      <td colspan="3" class="p-0">
+                        <table class="w-full">
+                          ${(j.entries || []).map(e => `
+                            <tr class="border-b border-stone-100 last:border-none">
+                              <td class="py-2 px-3 ${e.kredit > 0 ? 'pl-8 text-stone-600' : 'font-semibold'}">${escapeHtml(e.akun)}</td>
+                              <td class="py-2 px-3 text-right font-mono w-36">${e.debit > 0 ? formatRupiah(e.debit) : '-'}</td>
+                              <td class="py-2 px-3 text-right font-mono w-36">${e.kredit > 0 ? formatRupiah(e.kredit) : '-'}</td>
+                            </tr>
+                          `).join('')}
+                          <tr><td colspan="3" class="pb-2 px-3 text-[11px] italic text-stone-500">${escapeHtml(j.keterangan)}</td></tr>
+                        </table>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${renderPaginationBar(pg, 'jurnal', false)}
+          </div>
+        </div>
+      `;
+    }
+
+    // 5G. LAPORAN KEUANGAN (LABA-RUGI, ARUS KAS & NERACA)
+    function renderLaporanErpView() {
+      const bookings = appState.bookings || [];
+      const journals = appState.jurnal || [];
+      const ledger = {};
+      Object.values(COA).forEach(a => { ledger[a] = 0; });
+      journals.forEach(j => (j.entries || []).forEach(e => {
+        ledger[e.akun] = (ledger[e.akun] || 0) + parseNumber(e.debit) - parseNumber(e.kredit);
+      }));
+
+      const rev = bookings.reduce((s, b) => s + parseNumber(b.totalSelling), 0);
+      const hppOrder = bookings.reduce((s, b) => s + parseNumber(b.totalBuying), 0);
+      const sewaArmada = Math.max(0, ledger[COA.BEBAN_SEWA_ARMADA] || 0);
+      const gross = rev - (hppOrder + sewaArmada);
+
+      const gaji = Math.max(0, ledger[COA.BEBAN_GAJI] || 0);
+      const sewaKantor = Math.max(0, ledger[COA.BEBAN_SEWA_KANTOR] || 0);
+      const ops = Math.max(0, ledger[COA.BEBAN_OPERASIONAL] || 0);
+      const susut = Math.max(0, ledger[COA.BEBAN_PENYUSUTAN] || 0);
+      const lain = Math.max(0, ledger[COA.BEBAN_LAIN] || 0);
+      const totalOpex = gaji + sewaKantor + ops + susut + lain;
+      const netProfit = gross - totalOpex;
+
+      const kas = ledger[COA.KAS_BANK] || 0;
+      const piutang = Math.max(0, ledger[COA.PIUTANG_USAHA] || 0);
+      const aktivaTetap = Math.max(0, ledger[COA.AKTIVA_TETAP] || 0);
+      const akumSusut = Math.abs(Math.min(0, ledger[COA.AKUM_PENYUSUTAN] || 0));
+      const totalAktiva = kas + piutang + (aktivaTetap - akumSusut);
+
+      const hutangVm = Math.abs(Math.min(0, ledger[COA.HUTANG_VENDOR_VM] || 0));
+      const hutangPajak = Math.abs(Math.min(0, ledger[COA.HUTANG_PAJAK] || 0));
+      const modal = Math.abs(Math.min(0, ledger[COA.MODAL_AWAL] || 0));
+      const labaDitahan = totalAktiva - hutangVm - hutangPajak - modal;
+
+      return `
+        <div class="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden text-xs">
+          <div class="flex border-b border-stone-200 bg-ivory-100 px-4 pt-3 gap-2">
+            <button type="button" onclick="laporanTab='labarugi'; renderCurrentPage();" class="px-4 py-2 rounded-t-xl font-bold cursor-pointer ${laporanTab === 'labarugi' ? 'bg-white text-terracotta-700 border-t border-x border-stone-200' : 'text-stone-500'}">Laba - Rugi</button>
+            <button type="button" onclick="laporanTab='neraca'; renderCurrentPage();" class="px-4 py-2 rounded-t-xl font-bold cursor-pointer ${laporanTab === 'neraca' ? 'bg-white text-terracotta-700 border-t border-x border-stone-200' : 'text-stone-500'}">Neraca (Balance Sheet)</button>
+          </div>
+
+          <div class="p-6 max-w-3xl mx-auto space-y-4">
+            ${laporanTab === 'labarugi' ? `
+              <div class="text-center border-b border-stone-200 pb-3">
+                <h4 class="font-display font-extrabold text-base text-espresso-900">LAPORAN LABA - RUGI</h4>
+                <p class="text-stone-500">PT AMANAH KREASI LOGISTIK</p>
+              </div>
+              <div class="flex justify-between py-1"><span>Pendapatan Jasa Logistik</span><strong class="font-mono">${formatRupiah(rev)}</strong></div>
+              <div class="flex justify-between py-1"><span>HPP Order (Uang Jalan &amp; Vendor VM)</span><span class="font-mono">(${formatRupiah(hppOrder)})</span></div>
+              <div class="flex justify-between py-1"><span>Beban Sewa Armada Bulanan</span><span class="font-mono">(${formatRupiah(sewaArmada)})</span></div>
+              <div class="flex justify-between p-3 rounded-xl bg-emerald-50 font-bold text-emerald-900"><span>LABA KOTOR (GROSS PROFIT)</span><span class="font-mono">${formatRupiah(gross)}</span></div>
+              <div class="flex justify-between py-1"><span>Beban Gaji Karyawan</span><span class="font-mono">(${formatRupiah(gaji)})</span></div>
+              <div class="flex justify-between py-1"><span>Beban Sewa Kantor &amp; Rutin</span><span class="font-mono">(${formatRupiah(sewaKantor)})</span></div>
+              <div class="flex justify-between py-1"><span>Beban Operasional &amp; Lainnya</span><span class="font-mono">(${formatRupiah(ops + lain)})</span></div>
+              <div class="flex justify-between py-1"><span>Beban Penyusutan Aktiva</span><span class="font-mono">(${formatRupiah(susut)})</span></div>
+              <div class="flex justify-between p-4 rounded-xl bg-espresso-900 text-white font-display font-bold text-sm"><span>LABA BERSIH (NET PROFIT)</span><span class="font-mono">${formatRupiah(netProfit)}</span></div>
+            ` : `
+              <div class="text-center border-b border-stone-200 pb-3">
+                <h4 class="font-display font-extrabold text-base text-espresso-900">NERACA KEUANGAN (BALANCE SHEET)</h4>
+                <p class="text-stone-500">PT AMANAH KREASI LOGISTIK</p>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <div class="p-4 rounded-xl border border-stone-200 space-y-2">
+                  <div class="font-bold text-aklblue-900 border-b pb-1">AKTIVA</div>
+                  <div class="flex justify-between"><span>Kas &amp; Bank</span><span class="font-mono">${formatRupiah(kas)}</span></div>
+                  <div class="flex justify-between"><span>Piutang Usaha</span><span class="font-mono">${formatRupiah(piutang)}</span></div>
+                  <div class="flex justify-between"><span>Aktiva Tetap</span><span class="font-mono">${formatRupiah(aktivaTetap)}</span></div>
+                  <div class="flex justify-between text-rose-600"><span>Akum. Penyusutan</span><span class="font-mono">(${formatRupiah(akumSusut)})</span></div>
+                  <div class="flex justify-between pt-2 border-t font-bold"><span>TOTAL AKTIVA</span><span class="font-mono">${formatRupiah(totalAktiva)}</span></div>
+                </div>
+                <div class="p-4 rounded-xl border border-stone-200 space-y-2">
+                  <div class="font-bold text-espresso-900 border-b pb-1">KEWAJIBAN &amp; EKUITAS</div>
+                  <div class="flex justify-between"><span>Hutang Vendor (VM)</span><span class="font-mono">${formatRupiah(hutangVm)}</span></div>
+                  <div class="flex justify-between"><span>Hutang Pajak</span><span class="font-mono">${formatRupiah(hutangPajak)}</span></div>
+                  <div class="flex justify-between"><span>Modal Disetor</span><span class="font-mono">${formatRupiah(modal)}</span></div>
+                  <div class="flex justify-between text-emerald-700 font-semibold"><span>Laba Ditahan / Berjalan</span><span class="font-mono">${formatRupiah(labaDitahan)}</span></div>
+                  <div class="flex justify-between pt-2 border-t font-bold"><span>TOTAL PASIVA</span><span class="font-mono">${formatRupiah(hutangVm + hutangPajak + modal + labaDitahan)}</span></div>
+                </div>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
     }
 
     function downloadJsonBackup() {
