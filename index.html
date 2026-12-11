@@ -542,36 +542,24 @@
     let pendingDriverCaptureDate = '';
     let pendingDriverCaptureTime = '';
     let pendingDriverDraftNotes = '';
-    let pendingDriverDraftDriver2 = '';
+    let pendingDriverDraftDriver2Name = '';
+    let pendingDriverDraftDriver2Hp = '';
     let pendingDriverDraftStatus = 'Dalam Perjalanan';
     let latestGpsLocationText = '';
     let latestGpsCoords = null;
     let activeCameraStream = null;
 
     // =========================================================================
-    // 2. UTILITY, FORMATTING, CLOUD SYNC & GATEWAY AUTH HELPERS
+    // 2. CORE UTILITIES, STORAGE, FIREBASE SYNC & MODAL HELPERS
     // =========================================================================
     function generateUID(prefix = 'ID') {
       return `${prefix}-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
     }
 
-    function escapeHtml(str) {
-      if (str === null || str === undefined) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-    }
-
     function parseNumber(val) {
       if (val === null || val === undefined || val === '' || val === '-') return 0;
       if (typeof val === 'number') return isNaN(val) ? 0 : val;
-      const str = String(val).trim();
-      if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(str)) {
-        return parseFloat(str.replace(/\./g, '').replace(',', '.')) || 0;
-      }
-      const cleaned = str.replace(/[^0-9.-]+/g, '');
+      const cleaned = String(val).replace(/[^0-9.-]+/g, '');
       const parsed = parseFloat(cleaned);
       return isNaN(parsed) ? 0 : parsed;
     }
@@ -587,11 +575,20 @@
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
-    function formatDateDisplay(isoDate) {
-      if (!isoDate || isoDate === '-') return '-';
-      const parts = String(isoDate).split('T')[0].split('-');
-      if (parts.length !== 3) return isoDate;
+    function formatDateDisplay(iso) {
+      if (!iso || iso === '-') return '-';
+      const parts = String(iso).split('T')[0].split('-');
+      if (parts.length !== 3) return iso;
       return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
     }
 
     function formatPhoneDriver(raw) {
@@ -601,27 +598,30 @@
       return `${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8)}`;
     }
 
-    function showToast(message, type = 'success') {
+    function normalizeNopol(str) {
+      return String(str || '').toUpperCase().replace(/[\s\-\/]+/g, '');
+    }
+
+    function showToast(msg, type = 'success') {
       const stack = document.getElementById('toastStack');
       if (!stack) return;
-      const styles = {
-        success: 'bg-emerald-700 text-white border-emerald-600',
-        error: 'bg-rose-700 text-white border-rose-600',
+      const colors = {
+        success: 'bg-emerald-600 text-white border-emerald-500',
+        error: 'bg-rose-600 text-white border-rose-500',
         warning: 'bg-amber-600 text-white border-amber-500',
         info: 'bg-espresso-900 text-white border-stone-700'
       };
       const el = document.createElement('div');
-      el.className = `pointer-events-auto px-4 py-3 rounded-2xl shadow-xl border text-xs font-semibold transition-all duration-300 ${styles[type] || styles.info}`;
-      el.textContent = message;
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = msg;
       stack.appendChild(el);
       setTimeout(() => {
         el.style.opacity = '0';
-        el.style.transform = 'translateY(-6px)';
         setTimeout(() => el.remove(), 300);
       }, 3400);
     }
 
-    function openModal(title, bodyHtml, footerHtml = '', maxWidth = 'max-w-4xl') {
+    function openModal(title, bodyHtml, footerHtml = '', maxWidth = 'max-w-3xl') {
       const backdrop = document.getElementById('modalBackdrop');
       const card = document.getElementById('modalCard');
       if (!backdrop || !card) return;
@@ -641,80 +641,64 @@
       backdrop.classList.remove('flex');
     }
 
-    function paginateItems(items, key) {
-      const totalItems = items.length;
-      const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
-      let page = pageState[key] || 1;
-      if (page > totalPages) page = totalPages;
-      if (page < 1) page = 1;
-      pageState[key] = page;
-      const startIdx = (page - 1) * PAGE_SIZE;
+    function normalizeAppState(raw) {
+      const src = raw && raw.data ? raw.data : (raw && raw.state ? raw.state : (raw || {}));
+      const base = JSON.parse(JSON.stringify(DEFAULT_STATE));
       return {
-        slice: items.slice(startIdx, startIdx + PAGE_SIZE),
-        page,
-        totalPages,
-        totalItems,
-        startNum: totalItems === 0 ? 0 : startIdx + 1,
-        endNum: Math.min(startIdx + PAGE_SIZE, totalItems)
+        company: Object.assign({}, base.company, src.company || {}),
+        bookings: Array.isArray(src.bookings) ? src.bookings : [],
+        monitoringLogs: Array.isArray(src.monitoringLogs) ? src.monitoringLogs : [],
+        invoices: Array.isArray(src.invoices) ? src.invoices : [],
+        biayaOperasional: Array.isArray(src.biayaOperasional) ? src.biayaOperasional : [],
+        biayaRutin: Array.isArray(src.biayaRutin) ? src.biayaRutin : [],
+        rentalArmada: Array.isArray(src.rentalArmada) ? src.rentalArmada : [],
+        karyawan: Array.isArray(src.karyawan) ? src.karyawan : [],
+        aktiva: Array.isArray(src.aktiva) ? src.aktiva : [],
+        jurnal: Array.isArray(src.jurnal) ? src.jurnal : []
       };
-    }
-
-    function changePage(key, targetPage, isDriverPortal = false) {
-      pageState[key] = targetPage;
-      if (isDriverPortal) {
-        renderDriverPortalView();
-      } else {
-        renderCurrentPage();
-      }
-    }
-
-    function renderPaginationBar(pg, key, isDriverPortal = false) {
-      if (pg.totalItems <= PAGE_SIZE && pg.page === 1) {
-        return `<div class="px-4 py-2.5 border-t border-stone-200/60 text-[11px] opacity-75">Menampilkan ${pg.totalItems} data (maks. ${PAGE_SIZE} per halaman)</div>`;
-      }
-      return `
-        <div class="px-4 py-3 border-t border-stone-200/60 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div>Menampilkan <strong>${pg.startNum}-${pg.endNum}</strong> dari <strong>${pg.totalItems}</strong> data</div>
-          <div class="flex items-center gap-1.5">
-            <button type="button" ${pg.page <= 1 ? 'disabled' : ''} onclick="changePage('${key}', ${pg.page - 1}, ${isDriverPortal})" class="px-3 py-1.5 rounded-xl border border-stone-300/60 font-semibold disabled:opacity-40 cursor-pointer">Sebelumnya</button>
-            <span class="px-2.5 py-1 font-mono font-bold">Hal ${pg.page} / ${pg.totalPages}</span>
-            <button type="button" ${pg.page >= pg.totalPages ? 'disabled' : ''} onclick="changePage('${key}', ${pg.page + 1}, ${isDriverPortal})" class="px-3 py-1.5 rounded-xl border border-stone-300/60 font-semibold disabled:opacity-40 cursor-pointer">Berikutnya</button>
-          </div>
-        </div>
-      `;
-    }
-
-    function updateCloudIndicators(statusType, labelText) {
-      const gwEl = document.getElementById('gatewaySyncStatus');
-      const sbEl = document.getElementById('cloudStatusIndicator');
-      const colorClass = statusType === 'ok' ? 'text-emerald-400' : (statusType === 'err' ? 'text-rose-400' : 'text-cyan-300');
-      const dotClass = statusType === 'ok' ? 'bg-emerald-400' : (statusType === 'err' ? 'bg-rose-400' : 'bg-cyan-400 animate-ping');
-      if (gwEl) {
-        gwEl.innerHTML = `<span class="w-2 h-2 rounded-full ${dotClass}"></span><span class="${colorClass}">${escapeHtml(labelText)}</span>`;
-      }
-      if (sbEl) {
-        sbEl.innerHTML = `<span class="flex items-center gap-1.5 ${colorClass} font-semibold"><span class="w-2 h-2 rounded-full ${dotClass}"></span><span>${escapeHtml(labelText)}</span></span><i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-stone-400"></i>`;
-      }
     }
 
     function loadLocalState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
-          const parsed = JSON.parse(raw);
-          appState = Object.assign({}, appState, parsed);
-          if (parsed._updatedAt) lastCloudTimestamp = parsed._updatedAt;
+          appState = normalizeAppState(JSON.parse(raw));
         }
-      } catch (err) {
-        console.warn('Local state load error:', err);
+      } catch (e) {
+        console.error('Error loading local state:', e);
+      }
+      updateSidebarBadges();
+    }
+
+    function saveState(pushCloud = true) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+      } catch (e) {
+        console.warn('LocalStorage quota warning:', e);
+      }
+      updateSidebarBadges();
+      if (pushCloud) {
+        pushStateToFirebase();
+      }
+    }
+
+    function updateCloudBadge(text, online = true) {
+      const gw = document.getElementById('gatewaySyncStatus');
+      const sb = document.getElementById('cloudStatusIndicator');
+      const colorDot = online ? 'bg-emerald-400' : 'bg-amber-400';
+      const colorText = online ? 'text-emerald-300' : 'text-amber-300';
+      if (gw) {
+        gw.innerHTML = `<span class="w-2 h-2 rounded-full ${colorDot}"></span><span class="${colorText}">${escapeHtml(text)}</span>`;
+      }
+      if (sb) {
+        sb.innerHTML = `<span class="flex items-center gap-1.5 ${online ? 'text-emerald-400' : 'text-amber-400'} font-semibold"><span class="w-2 h-2 rounded-full ${colorDot}"></span><span>${escapeHtml(text)}</span></span><i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-stone-400"></i>`;
       }
     }
 
     async function pushStateToFirebase() {
-      if (!activeFirebaseUrl) return;
+      if (isSyncingCloud) return;
+      isSyncingCloud = true;
       try {
-        isSyncingCloud = true;
-        updateCloudIndicators('sync', 'Menyimpan ke Cloud...');
         const payload = Object.assign({}, appState, { _updatedAt: Date.now() });
         const res = await fetch(activeFirebaseUrl, {
           method: 'PUT',
@@ -723,84 +707,89 @@
         });
         if (res.ok) {
           lastCloudTimestamp = payload._updatedAt;
-          updateCloudIndicators('ok', 'Cloud Tersinkron');
-        } else {
-          updateCloudIndicators('err', 'Gagal Simpan Cloud');
+          updateCloudBadge('Cloud Tersinkron', true);
         }
       } catch (e) {
-        updateCloudIndicators('err', 'Mode Offline Lokal');
+        updateCloudBadge('Mode Offline Lokal', false);
       } finally {
         isSyncingCloud = false;
       }
     }
 
     async function pullStateFromFirebase(manualNotify = false) {
-      if (!activeFirebaseUrl || isSyncingCloud) return;
       try {
-        isSyncingCloud = true;
-        updateCloudIndicators('sync', 'Sinkronisasi Cloud...');
         const res = await fetch(activeFirebaseUrl);
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        const cloudData = await res.json();
-        if (cloudData && typeof cloudData === 'object') {
-          const payload = (cloudData.data && typeof cloudData.data === 'object' && !Array.isArray(cloudData.data))
-            ? cloudData.data
-            : cloudData;
-          const remoteTs = payload._updatedAt || cloudData._updatedAt || 0;
-          if (remoteTs >= lastCloudTimestamp || (appState.bookings || []).length === 0) {
-            appState = normalizeAppState(payload);
-            lastCloudTimestamp = remoteTs || Date.now();
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
-            updateSidebarBadges();
-            if (!document.getElementById('appMainShell').classList.contains('hidden')) {
-              renderCurrentPage();
-            } else if (!document.getElementById('driverPortalShell').classList.contains('hidden')) {
-              renderDriverPortalView();
-            }
+        const data = await res.json();
+        if (data && typeof data === 'object') {
+          appState = normalizeAppState(data);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+          updateSidebarBadges();
+          if (!document.getElementById('appMainShell').classList.contains('hidden')) {
+            renderCurrentPage();
+          }
+          if (!document.getElementById('driverPortalShell').classList.contains('hidden') && driverSession) {
+            renderDriverPortalView();
           }
         }
-        updateCloudIndicators('ok', 'Cloud Tersinkron');
+        updateCloudBadge('Cloud Tersinkron', true);
         if (manualNotify) showToast('Database berhasil disinkronkan dengan Firebase.', 'success');
-      } catch (err) {
-        updateCloudIndicators('err', 'Koneksi Offline');
-        if (manualNotify) showToast('Gagal terhubung ke Firebase. Memakai data lokal.', 'warning');
-      } finally {
-        isSyncingCloud = false;
-      }
-    }
-
-    function normalizeAppState(rawObj) {
-      const base = JSON.parse(JSON.stringify(DEFAULT_STATE));
-      if (!rawObj || typeof rawObj !== 'object') return base;
-      const src = (rawObj.data && typeof rawObj.data === 'object' && !Array.isArray(rawObj.data))
-        ? rawObj.data
-        : ((rawObj.state && typeof rawObj.state === 'object' && !Array.isArray(rawObj.state)) ? rawObj.state : rawObj);
-
-      const merged = Object.assign({}, base, src);
-      merged.company = Object.assign({}, base.company, src.company || {});
-      merged.bookings = Array.isArray(src.bookings) ? src.bookings : [];
-      merged.monitoringLogs = Array.isArray(src.monitoringLogs) ? src.monitoringLogs : [];
-      merged.invoices = Array.isArray(src.invoices) ? src.invoices : [];
-      merged.biayaOperasional = Array.isArray(src.biayaOperasional) ? src.biayaOperasional : [];
-      merged.biayaRutin = Array.isArray(src.biayaRutin) ? src.biayaRutin : [];
-      merged.rentalArmada = Array.isArray(src.rentalArmada) ? src.rentalArmada : [];
-      merged.karyawan = Array.isArray(src.karyawan) ? src.karyawan : [];
-      merged.aktiva = Array.isArray(src.aktiva) ? src.aktiva : [];
-      merged.jurnal = Array.isArray(src.jurnal) ? src.jurnal : [];
-      return merged;
-    }
-
-    function saveState() {
-      appState._updatedAt = Date.now();
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
       } catch (e) {
-        console.warn('LocalStorage quota warning:', e);
+        updateCloudBadge('Mode Offline Lokal', false);
+        if (manualNotify) showToast('Gagal menghubungi Firebase, menggunakan data lokal.', 'warning');
       }
-      updateSidebarBadges();
-      pushStateToFirebase();
     }
 
+    function updateSidebarBadges() {
+      const bEl = document.getElementById('badgeBookingCount');
+      const mEl = document.getElementById('badgeMonitoringCount');
+      const uEl = document.getElementById('badgeUnpaidCount');
+      if (bEl) bEl.textContent = (appState.bookings || []).length;
+      if (mEl) mEl.textContent = (appState.monitoringLogs || []).length;
+      if (uEl) uEl.textContent = (appState.invoices || []).filter(i => i.status !== 'Lunas').length;
+    }
+
+    function paginateItems(items, stateKey) {
+      const totalItems = items.length;
+      const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+      let curPage = pageState[stateKey] || 1;
+      if (curPage > totalPages) curPage = totalPages;
+      if (curPage < 1) curPage = 1;
+      pageState[stateKey] = curPage;
+      const startIdx = (curPage - 1) * PAGE_SIZE;
+      return {
+        slice: items.slice(startIdx, startIdx + PAGE_SIZE),
+        curPage,
+        totalPages,
+        totalItems,
+        startNum: totalItems === 0 ? 0 : startIdx + 1,
+        endNum: Math.min(totalItems, startIdx + PAGE_SIZE)
+      };
+    }
+
+    function changePage(stateKey, newPage, isDriverPortal = false) {
+      pageState[stateKey] = newPage;
+      if (isDriverPortal) renderDriverPortalView();
+      else renderCurrentPage();
+    }
+
+    function renderPaginationBar(pg, stateKey, isDriverPortal = false) {
+      if (pg.totalItems <= PAGE_SIZE) return '';
+      return `
+        <div class="px-4 py-3 bg-ivory-50 border-t border-stone-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="text-stone-500">Menampilkan <strong>${pg.startNum}-${pg.endNum}</strong> dari <strong>${pg.totalItems}</strong> data</span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" ${pg.curPage <= 1 ? 'disabled' : ''} onclick="changePage('${stateKey}', ${pg.curPage - 1}, ${isDriverPortal})" class="px-3 py-1.5 rounded-lg border border-stone-300 bg-white font-semibold disabled:opacity-40 cursor-pointer">Sebelumnya</button>
+            <span class="px-2.5 py-1 font-bold text-espresso-900">Hal ${pg.curPage} / ${pg.totalPages}</span>
+            <button type="button" ${pg.curPage >= pg.totalPages ? 'disabled' : ''} onclick="changePage('${stateKey}', ${pg.curPage + 1}, ${isDriverPortal})" class="px-3 py-1.5 rounded-lg border border-stone-300 bg-white font-semibold disabled:opacity-40 cursor-pointer">Berikutnya</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 3. GATEWAY PORTAL SWITCHING & ERP NAVIGATION
+    // =========================================================================
     function switchGatewayTab(mode) {
       const btnDriver = document.getElementById('btnSelectGatewayDriver');
       const btnErp = document.getElementById('btnSelectGatewayErp');
@@ -809,7 +798,7 @@
       if (!btnDriver || !btnErp || !formDriver || !formErp) return;
 
       if (mode === 'driver') {
-        btnDriver.className = 'text-left p-5 rounded-2xl border-2 border-emerald-600 bg-emerald-50/40 transition-all cursor-pointer flex flex-col justify-between gap-3';
+        btnDriver.className = 'text-left p-5 rounded-2xl border-2 border-emerald-600 bg-emerald-50/50 transition-all cursor-pointer flex flex-col justify-between gap-3';
         btnErp.className = 'text-left p-5 rounded-2xl border-2 border-stone-200 bg-white hover:border-terracotta-400 transition-all cursor-pointer flex flex-col justify-between gap-3';
         formDriver.classList.remove('hidden');
         formErp.classList.add('hidden');
@@ -819,26 +808,19 @@
         formErp.classList.remove('hidden');
         formDriver.classList.add('hidden');
       }
-      if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 
     function onGatewayErpRoleChange(role) {
       const wrap = document.getElementById('gwMasterPwdWrap');
-      if (!wrap) return;
-      if (role === 'master') {
-        wrap.classList.remove('hidden');
-      } else {
-        wrap.classList.add('hidden');
-      }
+      if (wrap) wrap.classList.toggle('hidden', role !== 'master');
     }
 
     function submitGatewayErpLogin(e) {
       e.preventDefault();
-      const role = document.getElementById('gwErpRole').value;
-      const opName = document.getElementById('gwErpOperatorName').value.trim() || 'Admin Operasional AKL';
-
+      const role = document.getElementById('gwErpRole')?.value || 'staff';
+      const opName = (document.getElementById('gwErpOperatorName')?.value || 'Admin Operasional AKL').trim();
       if (role === 'master') {
-        const pwd = document.getElementById('gwMasterPwdInput').value;
+        const pwd = document.getElementById('gwMasterPwdInput')?.value || '';
         if (pwd !== MASTER_ADMIN_PASSWORD) {
           showToast('Password Master Admin salah!', 'error');
           return;
@@ -846,33 +828,24 @@
         isMasterUnlocked = true;
         try { sessionStorage.setItem(STORAGE_KEY_MASTER_SESSION, '1'); } catch (err) {}
       }
-
-      try {
-        sessionStorage.setItem(STORAGE_KEY_ERP_SESSION, JSON.stringify({ operatorName: opName, role }));
-      } catch (err) {}
-
       enterErpMainShell(opName);
-      showToast(`Selamat datang di Sistem Kertas Kerja, ${opName}!`, 'success');
     }
 
-    function enterErpMainShell(operatorName = 'Admin Operasional AKL') {
+    function enterErpMainShell(opName = 'Admin Operasional AKL') {
       document.getElementById('gatewayLoginShell').classList.add('hidden');
       document.getElementById('driverPortalShell').classList.add('hidden');
-      const mainShell = document.getElementById('appMainShell');
-      mainShell.classList.remove('hidden');
-      mainShell.classList.add('flex');
-
-      const lbl = document.getElementById('sidebarActiveUserLabel');
-      if (lbl) lbl.textContent = operatorName;
+      const appShell = document.getElementById('appMainShell');
+      appShell.classList.remove('hidden');
+      appShell.classList.add('flex');
+      const userLbl = document.getElementById('sidebarActiveUserLabel');
+      if (userLbl) userLbl.textContent = opName;
       renderMasterAdminToolbar();
-      updateSidebarBadges();
       navigate(currentPage || 'dashboard');
     }
 
     function logoutToGateway() {
-      stopLiveWebRtcCamera();
+      stopLiveCamera();
       driverSession = null;
-      try { sessionStorage.removeItem(STORAGE_KEY_ERP_SESSION); } catch (e) {}
       document.getElementById('appMainShell').classList.add('hidden');
       document.getElementById('appMainShell').classList.remove('flex');
       document.getElementById('driverPortalShell').classList.add('hidden');
@@ -881,115 +854,223 @@
       if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 
-    function openDriverLoginModal() {
-      logoutToGateway();
-      switchGatewayTab('driver');
+    function toggleMobileSidebar(open) {
+      const sb = document.getElementById('appSidebar');
+      const bd = document.getElementById('mobileDrawerBackdrop');
+      if (!sb || !bd) return;
+      if (open) {
+        sb.classList.remove('-translate-x-full');
+        bd.classList.remove('hidden');
+      } else {
+        sb.classList.add('-translate-x-full');
+        bd.classList.add('hidden');
+      }
     }
 
-    function resolveLatestBookingForDriverKey(rawKey) {
-      const normKey = String(rawKey || '').toUpperCase().replace(/[\s\-\/]+/g, '');
+    function renderMasterAdminToolbar() {
+      const box = document.getElementById('masterAdminToolbar');
+      if (!box) return;
+      if (!isMasterUnlocked) {
+        box.innerHTML = `
+          <button type="button" onclick="openMasterUnlockModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-700 border border-stone-300 hover:bg-stone-200 cursor-pointer">
+            <i data-lucide="lock" class="w-3.5 h-3.5 text-amber-600"></i>
+            <span>Master Admin</span>
+          </button>
+        `;
+      } else {
+        box.innerHTML = `
+          <button type="button" onclick="document.getElementById('excelFileInput').click()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer">
+            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+            <span>Impor Excel</span>
+          </button>
+          <button type="button" onclick="exportExcelAKL()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 cursor-pointer">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            <span>Ekspor Excel</span>
+          </button>
+          <button type="button" onclick="downloadJsonBackup()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-800 border border-stone-300 hover:bg-stone-200 cursor-pointer">
+            <i data-lucide="hard-drive-download" class="w-3.5 h-3.5"></i>
+            <span>Backup JSON</span>
+          </button>
+          <button type="button" onclick="document.getElementById('jsonFileInput').click()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-800 border border-stone-300 hover:bg-stone-200 cursor-pointer">
+            <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+            <span>Restore JSON</span>
+          </button>
+          <button type="button" onclick="openResetConfirmModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 cursor-pointer">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Reset</span>
+          </button>
+        `;
+      }
+      if (typeof lucide !== 'undefined') lucide.createIcons();
+    }
+
+    function openMasterUnlockModal() {
+      openModal(
+        'Aktivasi Master Admin',
+        `
+          <form onsubmit="unlockMasterAdminSubmit(event)" class="space-y-4 text-xs">
+            <p class="text-stone-600">Masukkan password Master Admin untuk membuka fitur Impor/Ekspor Excel, Backup/Restore JSON, dan Reset Database.</p>
+            <input type="password" id="modalMasterPwd" placeholder="Password Master Admin..." class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300" required />
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-4 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Buka Master Admin</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-md'
+      );
+    }
+
+    function unlockMasterAdminSubmit(e) {
+      e.preventDefault();
+      const val = document.getElementById('modalMasterPwd')?.value || '';
+      if (val !== MASTER_ADMIN_PASSWORD) {
+        showToast('Password Master Admin salah!', 'error');
+        return;
+      }
+      isMasterUnlocked = true;
+      try { sessionStorage.setItem(STORAGE_KEY_MASTER_SESSION, '1'); } catch (err) {}
+      closeModal();
+      renderMasterAdminToolbar();
+      showToast('Akses Master Admin aktif.', 'success');
+    }
+
+    function navigate(route) {
+      currentPage = route;
+      const titles = {
+        dashboard: ['Dashboard Eksekutif', 'Monitoring performa order, profitabilitas & arus keuangan AKL'],
+        booking: ['Booking Order', 'Input & kelola order Organik dan Vendor Management (VM)'],
+        monitoring: ['Monitoring Perjalanan Armada', 'Pantauan laporan lokasi GPS, foto bukti & status armada real-time'],
+        invoice: ['Multi-Invoice & Cetak PDF', 'Penagihan customer & pencetakan dokumen invoice resmi'],
+        'biaya-order': ['Biaya Order & Hutang Mitra (VM)', 'Kontrol uang jalan & skema pembayaran vendor (Lunas / DP 70% / Pelunasan 30%)'],
+        'biaya-operasional': ['Biaya Operasional', 'Pencatatan pengeluaran harian & insidental kantor'],
+        'biaya-rutin': ['Biaya Rutin Bulanan', 'Jadwal pembayaran sewa kantor, internet & utilitas tetap'],
+        'rental-armada': ['Rental Armada Bulanan', 'Master armada sewa mitra & pembukuan sewa bulanan'],
+        karyawan: ['Data Karyawan & Gaji', 'Master karyawan, kontrak kerja & posting beban gaji'],
+        aktiva: ['Daftar Aktiva Tetap', 'Inventaris aset tetap & penyusutan bulanan'],
+        jurnal: ['Jurnal Umum Otomatis', 'Catatan double-entry otomatis dari seluruh modul'],
+        laporan: ['Laporan Keuangan', 'Laporan Laba-Rugi & Neraca Keuangan (Balance Sheet)']
+      };
+      const meta = titles[route] || titles.dashboard;
+      const hTitle = document.getElementById('headerTitle');
+      const hSub = document.getElementById('headerSubtitle');
+      if (hTitle) hTitle.textContent = meta[0];
+      if (hSub) hSub.textContent = meta[1];
+
+      document.querySelectorAll('.nav-link').forEach(btn => {
+        const active = btn.getAttribute('data-route') === route;
+        btn.className = active
+          ? 'nav-link w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-bold transition-all text-left bg-terracotta-600 text-white shadow-md'
+          : 'nav-link w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-semibold transition-all text-left text-stone-300 hover:bg-stone-800 hover:text-white';
+      });
+
+      toggleMobileSidebar(false);
+      if (route === 'monitoring') {
+        pullStateFromFirebase(false);
+      }
+      renderCurrentPage();
+    }
+
+    // =========================================================================
+    // 4. PORTAL MONITORING DRIVER (NOPOL / SJ LOGIN, CAMERA + GPS WATERMARK)
+    // =========================================================================
+    function resolveLatestBookingForDriver(keyInput) {
+      const normKey = normalizeNopol(keyInput);
       if (!normKey) return null;
       const bookings = appState.bookings || [];
       if (bookings.length === 0) return null;
 
-      let foundNopol = '';
-      for (const b of bookings) {
-        const bNopol = String(b.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '');
-        const bSj = String(b.nomorSuratJalan || '').toUpperCase().replace(/[\s\-\/]+/g, '');
-        const bId = String(b.idbooking || '').toUpperCase().replace(/[\s\-\/]+/g, '');
-        if (bNopol === normKey || bSj === normKey || bId === normKey) {
-          foundNopol = bNopol;
-          break;
+      // Match directly by Nopol or by Surat Jalan -> resolve Nopol -> pick latest booking for that Nopol
+      let matchedNopol = '';
+      const exactNopolHit = bookings.find(b => normalizeNopol(b.nopol) === normKey);
+      if (exactNopolHit) {
+        matchedNopol = normalizeNopol(exactNopolHit.nopol);
+      } else {
+        const sjHit = bookings.find(b => normalizeNopol(b.nomorSuratJalan).includes(normKey) || normKey.includes(normalizeNopol(b.nomorSuratJalan)));
+        if (sjHit) {
+          matchedNopol = normalizeNopol(sjHit.nopol);
         }
       }
-      if (!foundNopol) return null;
 
-      const matches = bookings
-        .filter(b => String(b.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '') === foundNopol)
-        .sort((a, b) => String(b.tanggal || '').localeCompare(String(a.tanggal || '')) || String(b.idbooking || '').localeCompare(String(a.idbooking || '')));
+      if (!matchedNopol) return null;
 
-      return matches[0] || null;
+      const sameNopolBookings = bookings
+        .filter(b => normalizeNopol(b.nopol) === matchedNopol)
+        .sort((a, b) => {
+          const dCmp = String(b.tanggal || '').localeCompare(String(a.tanggal || ''));
+          if (dCmp !== 0) return dCmp;
+          return String(b.idbooking || '').localeCompare(String(a.idbooking || ''));
+        });
+
+      return {
+        latestBooking: sameNopolBookings[0],
+        allNopolBookings: sameNopolBookings
+      };
     }
 
-    function refreshDriverGPS() {
-      const gpsLabel = document.getElementById('driverGpsText');
-      if (!navigator.geolocation) {
-        latestGpsLocationText = 'GPS tidak didukung browser ini';
-        if (gpsLabel) gpsLabel.textContent = latestGpsLocationText;
-        return;
-      }
-      if (gpsLabel) gpsLabel.textContent = 'Mengambil koordinat GPS terkini...';
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          const lat = pos.coords.latitude.toFixed(6);
-          const lng = pos.coords.longitude.toFixed(6);
-          latestGpsCoords = { lat, lng };
-          let addrText = `GPS: ${lat}, ${lng}`;
-          try {
-            const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=16`);
-            if (resp.ok) {
-              const geo = await resp.json();
-              if (geo && geo.display_name) {
-                const shortParts = geo.display_name.split(',').slice(0, 3).join(',').trim();
-                addrText = `${shortParts} (${lat}, ${lng})`;
-              }
-            }
-          } catch (e) {}
-          latestGpsLocationText = addrText;
-          const el = document.getElementById('driverGpsText');
-          if (el) el.textContent = addrText;
-          const manualInp = document.getElementById('inpDriverManualLokasi');
-          if (manualInp && !manualInp.value.trim()) {
-            manualInp.value = addrText;
-            pendingDriverDraftNotes = addrText;
-          }
-        },
-        () => {
-          latestGpsLocationText = 'Izin GPS ditolak / sinyal lemah (isi lokasi manual)';
-          const el = document.getElementById('driverGpsText');
-          if (el) el.textContent = latestGpsLocationText;
-        },
-        { enableHighAccuracy: true, timeout: 10000 }
+    function openDriverLoginModal() {
+      openModal(
+        'Masuk ke Portal Monitoring Driver',
+        `
+          <form onsubmit="submitModalDriverLogin(event)" class="space-y-4 text-xs">
+            <p class="text-stone-600">Masukkan Nomor Polisi (Nopol) atau Nomor Surat Jalan (SJ) aktif untuk membuka kamera monitoring perjalanan.</p>
+            <div>
+              <label class="block font-semibold mb-1">Nopol atau No. Surat Jalan *</label>
+              <input type="text" id="mdlDriverKey" placeholder="Contoh: B 9383 SCS" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 uppercase font-mono" required />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block font-semibold mb-1">Nama Driver *</label>
+                <input type="text" id="mdlDriverName" placeholder="Nama lengkap driver" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300" required />
+              </div>
+              <div>
+                <label class="block font-semibold mb-1">No. HP / WhatsApp *</label>
+                <input type="tel" id="mdlDriverHp" oninput="this.value=formatPhoneDriver(this.value)" placeholder="0812-xxxx-xxxx" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 font-mono" required />
+              </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold">Buka Portal Driver</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-lg'
       );
     }
 
-    // =========================================================================
-    // 3. DRIVER PORTAL & LIVE CAMERA + MANUAL SUBMIT FLOW
-    // =========================================================================
-    async function submitGatewayDriverLogin(e) {
+    function submitModalDriverLogin(e) {
       e.preventDefault();
-      const rawKey = (document.getElementById('gwDriverKey')?.value || '').trim();
-      const driverName = (document.getElementById('gwDriverName')?.value || '').trim();
-      const driverHp = (document.getElementById('gwDriverHp')?.value || '').trim();
+      const key = document.getElementById('mdlDriverKey')?.value || '';
+      const name = document.getElementById('mdlDriverName')?.value || '';
+      const hp = document.getElementById('mdlDriverHp')?.value || '';
+      closeModal();
+      startDriverSession(key, name, hp);
+    }
 
-      if (!rawKey || !driverName || !driverHp) {
-        showToast('Harap lengkapi Nopol / No. SJ, Nama Driver, dan No. HP!', 'warning');
+    function submitGatewayDriverLogin(e) {
+      e.preventDefault();
+      const key = document.getElementById('gwDriverKey')?.value || '';
+      const name = document.getElementById('gwDriverName')?.value || '';
+      const hp = document.getElementById('gwDriverHp')?.value || '';
+      startDriverSession(key, name, hp);
+    }
+
+    function startDriverSession(keyInput, driverName, driverHp) {
+      const resolved = resolveLatestBookingForDriver(keyInput);
+      if (!resolved || !resolved.latestBooking) {
+        showToast(`Nopol / Surat Jalan "${keyInput}" tidak ditemukan pada data Booking Order aktif.`, 'error');
         return;
       }
 
-      // Ensure latest bookings are synced from Firebase if local bookings are empty
-      if ((appState.bookings || []).length === 0) {
-        await pullStateFromFirebase(false);
-      }
-
-      const latestBooking = resolveLatestBookingForDriverKey(rawKey);
-      if (!latestBooking) {
-        showToast(`Nopol atau No. Surat Jalan "${rawKey}" tidak ditemukan pada data Booking Order aktif.`, 'error');
-        return;
-      }
-
-      const normNopol = String(latestBooking.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '');
-      const relatedBookings = (appState.bookings || [])
-        .filter(b => String(b.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '') === normNopol)
-        .sort((a, b) => String(b.tanggal || '').localeCompare(String(a.tanggal || '')) || String(b.idbooking || '').localeCompare(String(a.idbooking || '')));
-
+      const latestBooking = resolved.latestBooking;
       driverSession = {
-        searchKey: rawKey.toUpperCase(),
+        activeBookingId: latestBooking.id,
         nopol: latestBooking.nopol,
-        driverName,
-        driverHp,
-        selectedBookingId: latestBooking.id,
-        relatedBookingIds: relatedBookings.map(b => b.id)
+        driverName: driverName.trim(),
+        driverHp: driverHp.trim(),
+        allBookingIds: resolved.allNopolBookings.map(b => b.id)
       };
 
       // Reset draft report staging
@@ -998,73 +1079,103 @@
       pendingDriverCaptureDate = '';
       pendingDriverCaptureTime = '';
       pendingDriverDraftNotes = '';
-      pendingDriverDraftDriver2 = '';
+      pendingDriverDraftDriver2Name = '';
+      pendingDriverDraftDriver2Hp = '';
       pendingDriverDraftStatus = latestBooking.status === 'Sudah Bongkar' ? 'Sudah Bongkar' : 'Dalam Perjalanan';
       pageState.driverLogs = 1;
 
       document.getElementById('gatewayLoginShell').classList.add('hidden');
       document.getElementById('appMainShell').classList.add('hidden');
+      document.getElementById('appMainShell').classList.remove('flex');
       const dShell = document.getElementById('driverPortalShell');
       dShell.classList.remove('hidden');
       dShell.classList.add('flex');
 
+      detectCurrentGpsLocation();
       renderDriverPortalView();
-      refreshDriverGPS();
-      showToast(`Berhasil masuk sebagai ${driverName} (${latestBooking.nopol})`, 'success');
+      showToast(`Selamat bertugas ${driverSession.driverName} (${latestBooking.nopol})!`, 'success');
     }
 
-    function changeDriverActiveBooking(bookingId) {
+    function switchDriverActiveBooking(bookingId) {
       if (!driverSession) return;
-      driverSession.selectedBookingId = bookingId;
+      driverSession.activeBookingId = bookingId;
       renderDriverPortalView();
     }
 
-    function stopLiveWebRtcCamera() {
+    function detectCurrentGpsLocation() {
+      if (!navigator.geolocation) {
+        latestGpsLocationText = 'GPS tidak didukung browser';
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const lat = pos.coords.latitude.toFixed(6);
+          const lng = pos.coords.longitude.toFixed(6);
+          latestGpsCoords = `${lat}, ${lng}`;
+          latestGpsLocationText = `Koordinat GPS (${lat}, ${lng})`;
+          try {
+            const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+            if (resp.ok) {
+              const geo = await resp.json();
+              const addr = geo.address || {};
+              const area = addr.suburb || addr.village || addr.city_district || addr.town || addr.city || addr.county || '';
+              const prov = addr.state || '';
+              if (area) {
+                latestGpsLocationText = `${area}${prov ? ', ' + prov : ''} (${lat}, ${lng})`;
+              }
+            }
+          } catch (err) {}
+          const inp = document.getElementById('inpDriverManualLokasi');
+          if (inp && !inp.value) {
+            inp.value = latestGpsLocationText;
+            pendingDriverDraftNotes = latestGpsLocationText;
+          }
+          const badge = document.getElementById('driverGpsBadge');
+          if (badge) badge.textContent = latestGpsLocationText;
+        },
+        () => {
+          latestGpsLocationText = 'Izin GPS belum aktif — silakan isi lokasi manual';
+          const badge = document.getElementById('driverGpsBadge');
+          if (badge) badge.textContent = latestGpsLocationText;
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+
+    async function startLiveCamera() {
+      const videoEl = document.getElementById('driverLiveVideo');
+      const wrapEl = document.getElementById('driverLiveCameraWrap');
+      if (!videoEl || !wrapEl) return;
+      try {
+        stopLiveCamera();
+        activeCameraStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false
+        });
+        videoEl.srcObject = activeCameraStream;
+        wrapEl.classList.remove('hidden');
+      } catch (err) {
+        showToast('Tidak dapat mengakses kamera langsung. Gunakan tombol "Ambil Foto Kamera HP".', 'warning');
+      }
+    }
+
+    function stopLiveCamera() {
       if (activeCameraStream) {
         activeCameraStream.getTracks().forEach(t => t.stop());
         activeCameraStream = null;
       }
-      const box = document.getElementById('liveCameraBox');
-      if (box) box.classList.add('hidden');
-    }
-
-    async function startLiveWebRtcCamera() {
-      const box = document.getElementById('liveCameraBox');
-      const video = document.getElementById('driverLiveVideo');
-      if (!box || !video) return;
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        showToast('Kamera live browser tidak didukung, gunakan tombol Kamera HP.', 'warning');
-        return;
-      }
-      try {
-        stopLiveWebRtcCamera();
-        activeCameraStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
-          audio: false
-        });
-        video.srcObject = activeCameraStream;
-        box.classList.remove('hidden');
-        refreshDriverGPS();
-      } catch (err) {
-        showToast('Akses kamera browser diblokir. Gunakan tombol "Ambil Foto (Kamera HP)".', 'warning');
-      }
+      const wrapEl = document.getElementById('driverLiveCameraWrap');
+      if (wrapEl) wrapEl.classList.add('hidden');
     }
 
     function captureFromLiveVideo() {
-      const video = document.getElementById('driverLiveVideo');
-      if (!video || !video.videoWidth) {
+      const videoEl = document.getElementById('driverLiveVideo');
+      if (!videoEl || !videoEl.videoWidth) {
         showToast('Kamera belum siap, tunggu sebentar.', 'warning');
         return;
       }
-      const canvas = document.createElement('canvas');
-      const maxW = 960;
-      const scale = Math.min(1, maxW / video.videoWidth);
-      canvas.width = Math.round(video.videoWidth * scale);
-      canvas.height = Math.round(video.videoHeight * scale);
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      applyWatermarkAndStagePhoto(canvas);
-      stopLiveWebRtcCamera();
+      processImageSourceToWatermarkedDataUrl(videoEl, videoEl.videoWidth, videoEl.videoHeight);
+      stopLiveCamera();
     }
 
     function handleNativeCameraFile(event) {
@@ -1075,83 +1186,68 @@
       reader.onload = (ev) => {
         const img = new Image();
         img.onload = () => {
-          const canvas = document.createElement('canvas');
-          const maxW = 960;
-          const scale = Math.min(1, maxW / img.width);
-          canvas.width = Math.round(img.width * scale);
-          canvas.height = Math.round(img.height * scale);
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          applyWatermarkAndStagePhoto(canvas);
+          processImageSourceToWatermarkedDataUrl(img, img.width, img.height);
         };
         img.src = ev.target.result;
       };
       reader.readAsDataURL(file);
     }
 
-    function applyWatermarkAndStagePhoto(canvas) {
-      const now = new Date();
-      const dd = String(now.getDate()).padStart(2, '0');
-      const mm = String(now.getMonth() + 1).padStart(2, '0');
-      const yyyy = now.getFullYear();
-      const hh = String(now.getHours()).padStart(2, '0');
-      const min = String(now.getMinutes()).padStart(2, '0');
+    function processImageSourceToWatermarkedDataUrl(sourceEl, srcW, srcH) {
+      const maxW = 960;
+      const scale = srcW > maxW ? (maxW / srcW) : 1;
+      const w = Math.round(srcW * scale);
+      const h = Math.round(srcH * scale);
 
-      pendingDriverCaptureDate = `${yyyy}-${mm}-${dd}`;
-      pendingDriverCaptureTime = `${hh}:${min}`;
-
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
       const ctx = canvas.getContext('2d');
-      const barH = Math.max(76, Math.round(canvas.height * 0.16));
-      ctx.fillStyle = 'rgba(18, 16, 14, 0.80)';
-      ctx.fillRect(0, canvas.height - barH, canvas.width, barH);
+      ctx.drawImage(sourceEl, 0, 0, w, h);
 
-      const fontSize = Math.max(12, Math.round(canvas.width * 0.021));
-      ctx.fillStyle = '#F97316';
-      ctx.font = `bold ${fontSize}px sans-serif`;
-      ctx.fillText(`PT AMANAH KREASI LOGISTIK • ${driverSession?.nopol || ''}`, 14, canvas.height - barH + fontSize + 6);
+      const now = new Date();
+      pendingDriverCaptureDate = getTodayISO();
+      pendingDriverCaptureTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const locStr = (document.getElementById('inpDriverManualLokasi')?.value || pendingDriverDraftNotes || latestGpsLocationText || 'Lokasi GPS Aktif').trim();
 
+      // Draw watermark banner at bottom
+      const barH = Math.max(76, Math.round(h * 0.16));
+      ctx.fillStyle = 'rgba(18, 16, 14, 0.78)';
+      ctx.fillRect(0, h - barH, w, barH);
+      ctx.fillStyle = '#EA580C';
+      ctx.fillRect(0, h - barH, 6, barH);
+
+      const fontSize = Math.max(12, Math.round(w * 0.02));
+      ctx.font = `bold ${fontSize}px Inter, sans-serif`;
       ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(`PT AMANAH KREASI LOGISTIK • ${driverSession?.nopol || ''}`, 16, h - barH + fontSize + 8);
+
       ctx.font = `${Math.max(11, fontSize - 1)}px monospace`;
-      ctx.fillText(`Waktu Foto: ${dd}/${mm}/${yyyy} ${hh}:${min} WIB | Driver: ${driverSession?.driverName || '-'}`, 14, canvas.height - barH + (fontSize * 2) + 12);
+      ctx.fillStyle = '#FDBA74';
+      ctx.fillText(`Waktu: ${formatDateDisplay(pendingDriverCaptureDate)} ${pendingDriverCaptureTime} WIB | Driver: ${driverSession?.driverName || ''}`, 16, h - barH + (fontSize * 2) + 14);
 
-      const locLine = (pendingDriverDraftNotes || latestGpsLocationText || 'Lokasi GPS Tercatat').slice(0, 72);
-      ctx.fillStyle = '#A7F3D0';
-      ctx.fillText(`Lokasi: ${locLine}`, 14, canvas.height - barH + (fontSize * 3) + 17);
+      ctx.fillStyle = '#E7E5E4';
+      ctx.fillText(`Lokasi: ${locStr.slice(0, 72)}`, 16, h - barH + (fontSize * 3) + 20);
 
-      // Keep compressed JPEG lightweight (~55-90 KB) so localStorage & Firebase never fail on quota
-      const scaledCanvas = document.createElement('canvas');
-      const targetW = Math.min(720, canvas.width);
-      const ratio = targetW / canvas.width;
-      scaledCanvas.width = targetW;
-      scaledCanvas.height = Math.round(canvas.height * ratio);
-      scaledCanvas.getContext('2d').drawImage(canvas, 0, 0, scaledCanvas.width, scaledCanvas.height);
-
-      pendingDriverPhotoDataUrl = scaledCanvas.toDataURL('image/jpeg', 0.62);
+      pendingDriverPhotoDataUrl = canvas.toDataURL('image/jpeg', 0.72);
       pendingDriverPhotoSizeKB = Math.round((pendingDriverPhotoDataUrl.length * 3) / 4 / 1024);
 
       renderDriverPortalView();
-      showToast('Foto ber-watermark siap! Lengkapi keterangan jika perlu lalu klik tombol Kirim Laporan.', 'info');
-    }
-
-    function clearPendingDriverPhoto() {
-      pendingDriverPhotoDataUrl = '';
-      pendingDriverPhotoSizeKB = 0;
-      pendingDriverCaptureDate = '';
-      pendingDriverCaptureTime = '';
-      renderDriverPortalView();
+      showToast('Foto ber-watermark siap! Periksa pratinjau lalu klik "Kirim Laporan (Submit)".', 'info');
     }
 
     function submitDriverMonitoringReport(e) {
       e.preventDefault();
       if (!driverSession) return;
-      const booking = (appState.bookings || []).find(b => b.id === driverSession.selectedBookingId);
+      const booking = (appState.bookings || []).find(b => b.id === driverSession.activeBookingId);
       if (!booking) {
-        showToast('Booking order tidak ditemukan.', 'error');
+        showToast('Data order tidak ditemukan.', 'error');
         return;
       }
 
       const lokasiInput = (document.getElementById('inpDriverManualLokasi')?.value || pendingDriverDraftNotes || latestGpsLocationText || '').trim();
-      const driver2Input = (document.getElementById('inpDriver2')?.value || pendingDriverDraftDriver2 || '').trim();
+      const driver2NameInput = (document.getElementById('inpDriver2Name')?.value || pendingDriverDraftDriver2Name || '').trim();
+      const driver2HpInput = (document.getElementById('inpDriver2Hp')?.value || pendingDriverDraftDriver2Hp || '').trim();
       const statusInput = document.getElementById('inpDriverStatusTrip')?.value || pendingDriverDraftStatus || 'Dalam Perjalanan';
 
       if (!pendingDriverPhotoDataUrl) {
@@ -1166,6 +1262,9 @@
       const now = new Date();
       const inputDate = getTodayISO();
       const inputTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const combinedDriver2 = driver2NameInput
+        ? (driver2HpInput ? `${driver2NameInput} (${driver2HpInput})` : driver2NameInput)
+        : (driver2HpInput || '-');
 
       const logItem = {
         id: generateUID('MON'),
@@ -1178,9 +1277,12 @@
         destinasi: booking.destinasi,
         driverName: driverSession.driverName,
         driverHp: driverSession.driverHp,
-        driver2: driver2Input || '-',
+        driver2Name: driver2NameInput || '-',
+        driver2Hp: driver2HpInput || '',
+        driver2: combinedDriver2,
         inputDate,
         inputTime,
+        submittedAtMs: now.getTime(),
         captureDate: pendingDriverCaptureDate || inputDate,
         captureTime: pendingDriverCaptureTime || inputTime,
         lokasi: lokasiInput,
@@ -1192,8 +1294,9 @@
       appState.monitoringLogs = appState.monitoringLogs || [];
       appState.monitoringLogs.unshift(logItem);
 
-      // Update booking status & driver info
+      // Update booking status, driver info & last update timestamp
       booking.status = statusInput;
+      booking.lastMonitoringAtMs = now.getTime();
       if (!booking.driver) booking.driver = driverSession.driverName;
 
       // Reset staged photo after manual submit
@@ -1210,113 +1313,116 @@
       showToast(`Laporan monitoring perjalanan ${booking.nopol} berhasil dikirim ke kantor!`, 'success');
     }
 
+    function openPhotoLightbox(logId) {
+      const log = (appState.monitoringLogs || []).find(l => l.id === logId);
+      if (!log || !log.photoDataUrl) return;
+      openModal(
+        `Foto Bukti Perjalanan — ${log.nopol} (${log.idbooking})`,
+        `
+          <div class="space-y-3 text-xs">
+            <img src="${log.photoDataUrl}" alt="Foto Monitoring" class="w-full max-h-[65vh] object-contain rounded-2xl bg-espresso-950" />
+            <div class="p-3 rounded-xl bg-ivory-100 border border-stone-200 flex flex-wrap justify-between gap-2">
+              <div><strong>Lokasi:</strong> ${escapeHtml(log.lokasi)}</div>
+              <div><strong>Timestamp:</strong> ${formatDateDisplay(log.captureDate)} ${escapeHtml(log.captureTime)} WIB</div>
+            </div>
+          </div>
+        `,
+        `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-espresso-900 text-white text-xs font-bold">Tutup</button>`,
+        'max-w-3xl'
+      );
+    }
+
     function renderDriverPortalView() {
       const shell = document.getElementById('driverPortalShell');
       if (!shell || !driverSession) return;
 
-      const activeBooking = (appState.bookings || []).find(b => b.id === driverSession.selectedBookingId) || (appState.bookings || [])[0];
-      const relatedBookings = (appState.bookings || []).filter(b => (driverSession.relatedBookingIds || []).includes(b.id));
-      const myLogs = (appState.monitoringLogs || []).filter(l =>
-        String(l.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '') === String(driverSession.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '')
-      );
+      const activeBooking = (appState.bookings || []).find(b => b.id === driverSession.activeBookingId) || (appState.bookings || [])[0];
+      const nopolBookings = (appState.bookings || []).filter(b => normalizeNopol(b.nopol) === normalizeNopol(driverSession.nopol));
+      const myLogs = (appState.monitoringLogs || []).filter(l => normalizeNopol(l.nopol) === normalizeNopol(driverSession.nopol));
       const pg = paginateItems(myLogs, 'driverLogs');
 
       shell.innerHTML = `
         <header class="bg-espresso-900 text-white px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 shadow-md">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center font-bold">
-              <i data-lucide="truck" class="w-5 h-5"></i>
-            </div>
-            <div>
-              <div class="font-display font-bold text-sm sm:text-base">Portal Monitoring Driver — ${escapeHtml(driverSession.nopol)}</div>
-              <div class="text-[11px] text-emerald-300">Driver: ${escapeHtml(driverSession.driverName)} (${escapeHtml(driverSession.driverHp)})</div>
-            </div>
+          <div>
+            <div class="font-display font-extrabold text-base tracking-tight">PORTAL MONITORING DRIVER — AKL</div>
+            <div class="text-xs text-terracotta-400 font-semibold">Driver: ${escapeHtml(driverSession.driverName)} (${escapeHtml(driverSession.driverHp)}) &bull; Unit: ${escapeHtml(driverSession.nopol)}</div>
           </div>
-          <button type="button" onclick="logoutToGateway()" class="px-3.5 py-2 rounded-xl bg-stone-800 hover:bg-rose-600 text-xs font-bold text-white transition cursor-pointer">
-            Keluar / Ganti Portal
+          <button type="button" onclick="logoutToGateway()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer">
+            Keluar / Ganti Unit
           </button>
         </header>
 
-        <div class="max-w-3xl w-full mx-auto p-4 sm:p-6 space-y-5">
-          <!-- Booking Terakhir Terhubung -->
-          <div class="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-xs space-y-3 text-xs">
+        <main class="max-w-4xl w-full mx-auto p-4 sm:p-6 space-y-5 text-xs">
+          <!-- Info Order Aktif -->
+          <div class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-[11px]">ORDER TERAKHIR BERDASARKAN NOPOL</span>
-              <span class="font-mono font-bold text-terracotta-700">${escapeHtml(activeBooking?.idbooking || '-')}</span>
-            </div>
-            ${relatedBookings.length > 1 ? `
-              <div>
-                <label class="block font-semibold text-stone-600 mb-1">Pilih Booking Order (Default: Terbaru):</label>
-                <select onchange="changeDriverActiveBooking(this.value)" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-ivory-50 font-semibold">
-                  ${relatedBookings.map((rb, i) => `<option value="${rb.id}" ${rb.id === activeBooking?.id ? 'selected' : ''}>${i === 0 ? '[TERBARU] ' : ''}${escapeHtml(rb.idbooking)} • ${escapeHtml(rb.origin)} → ${escapeHtml(rb.destinasi)} (SJ: ${escapeHtml(rb.nomorSuratJalan || '-')})</option>`).join('')}
+              <span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px]">Order Aktif Terhubung</span>
+              ${nopolBookings.length > 1 ? `
+                <select onchange="switchDriverActiveBooking(this.value)" class="px-3 py-1.5 rounded-xl border border-stone-300 bg-ivory-50 font-semibold text-xs">
+                  ${nopolBookings.map((b, i) => `<option value="${b.id}" ${b.id === activeBooking?.id ? 'selected' : ''}>${i === 0 ? '[TERBARU] ' : ''}${escapeHtml(b.idbooking)} — ${escapeHtml(b.origin)} ke ${escapeHtml(b.destinasi)}</option>`).join('')}
                 </select>
+              ` : ''}
+            </div>
+            ${activeBooking ? `
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+                <div><span class="text-stone-400 block">ID Booking</span><strong class="font-mono text-terracotta-700">${escapeHtml(activeBooking.idbooking)}</strong></div>
+                <div><span class="text-stone-400 block">No. Surat Jalan</span><strong class="font-mono">${escapeHtml(activeBooking.nomorSuratJalan || '-')}</strong></div>
+                <div><span class="text-stone-400 block">Rute Pengiriman</span><strong>${escapeHtml(activeBooking.origin)} &rarr; ${escapeHtml(activeBooking.destinasi)}</strong></div>
+                <div><span class="text-stone-400 block">Customer</span><strong>${escapeHtml(activeBooking.konsumen)}</strong></div>
               </div>
             ` : ''}
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
-              <div><span class="text-stone-400 block">Customer</span><strong class="text-espresso-900">${escapeHtml(activeBooking?.konsumen || '-')}</strong></div>
-              <div><span class="text-stone-400 block">Rute Pengiriman</span><strong class="text-espresso-900">${escapeHtml(activeBooking?.origin || '-')} → ${escapeHtml(activeBooking?.destinasi || '-')}</strong></div>
-              <div><span class="text-stone-400 block">No. Surat Jalan</span><strong class="font-mono text-espresso-900">${escapeHtml(activeBooking?.nomorSuratJalan || '-')}</strong></div>
-            </div>
           </div>
 
-          <!-- Form Ambil Foto & Manual Submit -->
-          <form onsubmit="submitDriverMonitoringReport(event)" class="bg-white rounded-2xl border border-stone-200 p-4 sm:p-6 shadow-xs space-y-4 text-xs">
-            <div class="flex items-center justify-between border-b border-stone-200 pb-3">
-              <h3 class="font-display font-bold text-espresso-900 text-sm">Update Lokasi &amp; Foto Kamera GPS</h3>
-              <button type="button" onclick="refreshDriverGPS()" class="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold text-[11px] cursor-pointer">
+          <!-- Form Ambil Foto Kamera & Submit Manual -->
+          <form onsubmit="submitDriverMonitoringReport(event)" class="bg-white p-5 rounded-2xl border border-stone-200 shadow-xs space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 pb-3">
+              <h3 class="font-display font-bold text-espresso-900 text-sm">Kirim Update Lokasi &amp; Foto Kamera</h3>
+              <button type="button" onclick="detectCurrentGpsLocation()" class="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 font-semibold cursor-pointer">
                 Perbarui GPS
               </button>
             </div>
 
-            <div class="p-3 rounded-xl bg-ivory-50 border border-stone-200 flex items-center justify-between gap-2">
-              <div>
-                <span class="text-[10px] font-bold uppercase text-stone-400 block">Deteksi GPS Otomatis</span>
-                <span id="driverGpsText" class="font-semibold text-espresso-900">${escapeHtml(latestGpsLocationText || 'Menunggu pembacaan lokasi GPS...')}</span>
-              </div>
+            <div class="p-3 rounded-xl bg-ivory-100 border border-stone-200 flex items-center justify-between gap-2">
+              <span class="text-stone-600">Status GPS: <strong id="driverGpsBadge" class="text-espresso-900">${escapeHtml(latestGpsLocationText || 'Mendeteksi koordinat GPS...')}</strong></span>
             </div>
 
-            <!-- Camera Capture Triggers -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label class="px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-center cursor-pointer shadow-xs flex items-center justify-center gap-2">
-                <i data-lucide="camera" class="w-4 h-4"></i>
-                <span>Ambil Foto (Kamera HP)</span>
+              <label class="py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-center cursor-pointer shadow-xs">
                 <input type="file" accept="image/*" capture="environment" class="hidden" onchange="handleNativeCameraFile(event)" />
+                Ambil Foto Kamera HP
               </label>
-              <button type="button" onclick="startLiveWebRtcCamera()" class="px-4 py-3 rounded-xl bg-espresso-900 hover:bg-espresso-800 text-white font-bold flex items-center justify-center gap-2 cursor-pointer">
-                <i data-lucide="video" class="w-4 h-4"></i>
-                <span>Kamera Live Browser</span>
+              <button type="button" onclick="startLiveCamera()" class="py-3 px-4 rounded-xl bg-espresso-900 hover:bg-espresso-800 text-white font-bold cursor-pointer shadow-xs">
+                Buka Kamera Live Browser
               </button>
             </div>
 
-            <!-- Live Video Stream Box -->
-            <div id="liveCameraBox" class="hidden space-y-2 p-3 rounded-2xl bg-espresso-950 text-white">
-              <video id="driverLiveVideo" autoplay playsinline class="w-full rounded-xl max-h-72 object-cover bg-black"></video>
+            <div id="driverLiveCameraWrap" class="hidden space-y-2 p-3 rounded-2xl bg-espresso-950">
+              <video id="driverLiveVideo" autoplay playsinline class="w-full max-h-72 rounded-xl object-cover"></video>
               <div class="flex justify-end gap-2">
-                <button type="button" onclick="stopLiveWebRtcCamera()" class="px-3 py-1.5 rounded-xl bg-stone-700 text-xs font-semibold">Tutup</button>
-                <button type="button" onclick="captureFromLiveVideo()" class="px-4 py-1.5 rounded-xl bg-emerald-600 text-xs font-bold">Jepret Foto</button>
+                <button type="button" onclick="stopLiveCamera()" class="px-3.5 py-2 rounded-xl bg-stone-700 text-white font-semibold">Tutup Kamera</button>
+                <button type="button" onclick="captureFromLiveVideo()" class="px-4 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Jepret Foto Sekarang</button>
               </div>
             </div>
 
-            <!-- Staged Photo Preview (Requires explicit Submit click) -->
             ${pendingDriverPhotoDataUrl ? `
-              <div class="p-3.5 rounded-2xl bg-emerald-50/70 border-2 border-emerald-500 space-y-2.5">
+              <div class="p-4 rounded-2xl bg-emerald-50/70 border-2 border-emerald-500 space-y-2">
                 <div class="flex items-center justify-between">
                   <span class="font-bold text-emerald-900">Pratinjau Foto Siap Dikirim (${pendingDriverPhotoSizeKB} KB)</span>
-                  <button type="button" onclick="clearPendingDriverPhoto()" class="text-rose-600 hover:underline font-semibold text-[11px] cursor-pointer">Hapus / Foto Ulang</button>
+                  <span class="text-[11px] font-mono text-emerald-800">${formatDateDisplay(pendingDriverCaptureDate)} ${escapeHtml(pendingDriverCaptureTime)} WIB</span>
                 </div>
-                <img src="${pendingDriverPhotoDataUrl}" alt="Pratinjau Foto Driver" class="w-full max-h-72 object-contain rounded-xl border border-emerald-200 bg-black" />
-                <div class="text-[11px] text-emerald-800 font-medium">Waktu Foto: <strong>${formatDateDisplay(pendingDriverCaptureDate)} ${pendingDriverCaptureTime} WIB</strong> • Klik tombol <strong>Kirim Laporan (Submit)</strong> di bawah untuk mengirim ke sistem.</div>
+                <img src="${pendingDriverPhotoDataUrl}" alt="Preview Watermark" class="w-full max-h-72 object-contain rounded-xl bg-espresso-950" />
+                <p class="text-[11px] text-emerald-800 font-semibold">Foto belum terkirim. Pastikan lokasi &amp; status sudah benar, lalu tekan tombol <strong>Kirim Laporan (Submit)</strong> di bawah.</p>
               </div>
             ` : `
-              <div class="p-4 rounded-2xl border-2 border-dashed border-stone-300 text-center text-stone-400">
-                Belum ada foto terlampir. Ambil foto menggunakan kamera di atas terlebih dahulu.
+              <div class="p-4 rounded-2xl border border-dashed border-stone-300 text-center text-stone-400">
+                Belum ada foto diambil. Silakan ambil foto bukti terlebih dahulu sebelum menekan tombol Submit.
               </div>
             `}
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label class="block font-semibold text-stone-700 mb-1">Lokasi Dilaporkan / Keterangan *</label>
-                <input type="text" id="inpDriverManualLokasi" value="${escapeHtml(pendingDriverDraftNotes || latestGpsLocationText)}" oninput="pendingDriverDraftNotes=this.value" placeholder="Contoh: Rest Area KM 57 / Muaro Jambi" class="w-full px-3 py-2.5 rounded-xl border border-stone-300 bg-white" required />
+                <label class="block font-semibold text-stone-700 mb-1">Lokasi Terkini / Keterangan Posisi *</label>
+                <input type="text" id="inpDriverManualLokasi" value="${escapeHtml(pendingDriverDraftNotes || latestGpsLocationText)}" oninput="pendingDriverDraftNotes=this.value" placeholder="Otomatis terisi GPS atau ketik lokasi..." class="w-full px-3 py-2.5 rounded-xl border border-stone-300 bg-white" required />
               </div>
               <div>
                 <label class="block font-semibold text-stone-700 mb-1">Status Perjalanan *</label>
@@ -1330,9 +1436,15 @@
               </div>
             </div>
 
-            <div>
-              <label class="block font-semibold text-stone-700 mb-1">Driver 2 / Kenek &amp; No. HP (Opsional)</label>
-              <input type="text" id="inpDriver2" value="${escapeHtml(pendingDriverDraftDriver2)}" oninput="pendingDriverDraftDriver2=this.value" placeholder="Contoh: Yandika (0878-6564-8787)" class="w-full px-3 py-2.5 rounded-xl border border-stone-300 bg-white" />
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block font-semibold text-stone-700 mb-1">Nama Driver 2 / Kenek (Opsional)</label>
+                <input type="text" id="inpDriver2Name" value="${escapeHtml(pendingDriverDraftDriver2Name)}" oninput="pendingDriverDraftDriver2Name=this.value" placeholder="Contoh: Yandika" class="w-full px-3 py-2.5 rounded-xl border border-stone-300 bg-white" />
+              </div>
+              <div>
+                <label class="block font-semibold text-stone-700 mb-1">No. Telp / HP Driver 2 (Opsional)</label>
+                <input type="tel" id="inpDriver2Hp" value="${escapeHtml(pendingDriverDraftDriver2Hp)}" oninput="this.value=formatPhoneDriver(this.value); pendingDriverDraftDriver2Hp=this.value" placeholder="0878-xxxx-xxxx" class="w-full px-3 py-2.5 rounded-xl border border-stone-300 bg-white font-mono" />
+              </div>
             </div>
 
             <button type="submit" class="w-full py-3.5 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white font-display font-bold text-sm shadow-md cursor-pointer transition">
@@ -1340,237 +1452,294 @@
             </button>
           </form>
 
-          <!-- Riwayat Laporan Driver -->
-          <div class="bg-white rounded-2xl border border-stone-200 overflow-hidden shadow-xs">
-            <div class="px-4 py-3 border-b border-stone-200 font-display font-bold text-espresso-900 text-xs">
-              Riwayat Laporan Perjalanan (${driverSession.nopol})
-            </div>
-            <div class="divide-y divide-stone-100 text-xs">
-              ${pg.slice.length === 0 ? `<div class="p-6 text-center text-stone-400">Belum ada riwayat laporan untuk armada ini.</div>` : pg.slice.map(l => `
-                <div class="p-3.5 flex items-center justify-between gap-3">
+          <!-- Riwayat Laporan Unit Ini -->
+          <div class="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
+            <div class="p-4 border-b border-stone-200 font-display font-bold text-espresso-900">Riwayat Laporan Terkirim (${myLogs.length})</div>
+            <div class="divide-y divide-stone-100">
+              ${pg.slice.length === 0 ? `<div class="p-6 text-center text-stone-400">Belum ada riwayat laporan untuk unit ini.</div>` : pg.slice.map(l => `
+                <div class="p-4 flex items-center justify-between gap-3">
                   <div>
-                    <div class="font-bold text-espresso-900">${escapeHtml(l.lokasi)} <span class="ml-1.5 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px]">${escapeHtml(l.statusTrip)}</span></div>
-                    <div class="text-[11px] text-stone-500 mt-0.5">Foto: ${formatDateDisplay(l.captureDate)} ${escapeHtml(l.captureTime)} • Input: ${formatDateDisplay(l.inputDate)} ${escapeHtml(l.inputTime)}</div>
+                    <div class="font-bold text-espresso-900">${escapeHtml(l.lokasi)}</div>
+                    <div class="text-[11px] text-stone-500">${formatDateDisplay(l.captureDate)} ${escapeHtml(l.captureTime)} WIB &bull; Status: <strong>${escapeHtml(l.statusTrip)}</strong></div>
                   </div>
-                  ${l.photoDataUrl ? `<button type="button" onclick="openPhotoLightbox('${l.id}')" class="px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 font-semibold text-[11px] shrink-0 cursor-pointer">Lihat Foto</button>` : ''}
+                  ${l.photoDataUrl ? `<button type="button" onclick="openPhotoLightbox('${l.id}')" class="px-3 py-1.5 rounded-xl bg-ivory-100 border border-stone-300 font-semibold cursor-pointer">Lihat Foto</button>` : ''}
                 </div>
               `).join('')}
             </div>
             ${renderPaginationBar(pg, 'driverLogs', true)}
           </div>
-        </div>
+        </main>
       `;
-      if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 
-    function openPhotoLightbox(logId) {
-      const log = (appState.monitoringLogs || []).find(l => l.id === logId);
-      if (!log || !log.photoDataUrl) return;
-      openModal(
-        `Bukti Foto Monitoring — ${log.nopol} (${log.idbooking})`,
-        `
-          <div class="space-y-3 text-xs">
-            <div class="flex flex-wrap justify-between gap-2 p-3 rounded-xl bg-ivory-50 border border-stone-200">
-              <div><strong>Driver:</strong> ${escapeHtml(log.driverName)} (${escapeHtml(log.driverHp)})</div>
-              <div><strong>Lokasi:</strong> ${escapeHtml(log.lokasi)}</div>
-              <div><strong>Waktu Foto:</strong> ${formatDateDisplay(log.captureDate)} ${escapeHtml(log.captureTime)}</div>
-            </div>
-            <img src="${log.photoDataUrl}" alt="Foto Bukti" class="w-full max-h-[70vh] object-contain rounded-2xl bg-black" />
-          </div>
-        `,
-        `<button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-espresso-900 text-white text-xs font-bold">Tutup</button>`
-      );
+    function parseLogTimestampMs(log) {
+      if (!log) return 0;
+      if (log.submittedAtMs && !isNaN(Number(log.submittedAtMs))) return Number(log.submittedAtMs);
+      const d = log.inputDate || log.captureDate;
+      const t = log.inputTime || log.captureTime || '00:00';
+      if (!d) return 0;
+      const dt = new Date(`${d}T${t}:00`);
+      return isNaN(dt.getTime()) ? 0 : dt.getTime();
     }
 
-    // =========================================================================
-    // 4. ERP NAVIGATION, MASTER ADMIN TOOLBAR & MONITORING TABLE VIEW
-    // =========================================================================
-    const ROUTE_META = {
-      dashboard: { title: 'Dashboard Eksekutif', sub: 'Ringkasan performa order, margin & posisi keuangan AKL' },
-      booking: { title: 'Manajemen Booking Order', sub: 'Input order Organik & VM dengan kalkulasi selling/buying presisi' },
-      monitoring: { title: 'Monitoring Perjalanan Armada', sub: 'Log live laporan driver, timestamp kamera GPS & status rute' },
-      invoice: { title: 'Multi-Invoice & Cetak PDF', sub: 'Penggabungan tagihan customer, pelunasan & format PDF resmi AKL' },
-      'biaya-order': { title: 'Biaya Order & Hutang Mitra (VM)', sub: 'Kontrol uang jalan organik serta pembayaran vendor (Lunas / DP 70% / Pelunasan 30%)' },
-      'biaya-operasional': { title: 'Biaya Operasional', sub: 'Pengeluaran operasional harian kantor & lapangan' },
-      'biaya-rutin': { title: 'Biaya Rutin Bulanan', sub: 'Jadwal & posting rutin bulanan ke jurnal' },
-      'rental-armada': { title: 'Rental Armada Bulanan', sub: 'Master unit organik & jurnal sewa armada bulanan' },
-      karyawan: { title: 'Data Karyawan & Gaji', sub: 'Database SDM & posting payroll bulanan' },
-      aktiva: { title: 'Daftar Aktiva Tetap', sub: 'Inventaris aset tetap & penyusutan bulanan' },
-      jurnal: { title: 'Jurnal Umum Otomatis', sub: 'Buku harian double-entry terintegrasi' },
-      laporan: { title: 'Laporan Keuangan', sub: 'Laporan Laba-Rugi, Arus Kas & Neraca' }
-    };
-
-    function toggleMobileSidebar(forceOpen) {
-      const sb = document.getElementById('appSidebar');
-      const bd = document.getElementById('mobileDrawerBackdrop');
-      if (!sb || !bd) return;
-      const open = typeof forceOpen === 'boolean' ? forceOpen : sb.classList.contains('-translate-x-full');
-      sb.classList.toggle('-translate-x-full', !open);
-      bd.classList.toggle('hidden', !open);
+    function formatElapsedMinutes(totalMins) {
+      const m = Math.max(0, Math.floor(totalMins));
+      const h = Math.floor(m / 60);
+      const rem = m % 60;
+      if (h > 0) return `${h} jam ${rem} mnt`;
+      return `${rem} menit`;
     }
 
-    function updateSidebarBadges() {
-      const bEl = document.getElementById('badgeBookingCount');
-      const mEl = document.getElementById('badgeMonitoringCount');
-      const uEl = document.getElementById('badgeUnpaidCount');
-      if (bEl) bEl.textContent = (appState.bookings || []).length;
-      if (mEl) mEl.textContent = (appState.monitoringLogs || []).length;
-      if (uEl) uEl.textContent = (appState.invoices || []).filter(i => i.status !== 'Lunas').length;
-    }
-
-    function navigate(route) {
-      currentPage = route;
-      const meta = ROUTE_META[route] || ROUTE_META.dashboard;
-      const hTitle = document.getElementById('headerTitle');
-      const hSub = document.getElementById('headerSubtitle');
-      if (hTitle) hTitle.textContent = meta.title;
-      if (hSub) hSub.textContent = meta.sub;
-
-      document.querySelectorAll('.nav-link').forEach(btn => {
-        const active = btn.getAttribute('data-route') === route;
-        btn.className = active
-          ? 'nav-link w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-bold transition-all text-left bg-terracotta-600 text-white shadow-md'
-          : 'nav-link w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl font-semibold transition-all text-left text-stone-300 hover:bg-stone-800 hover:text-white';
-      });
-
-      toggleMobileSidebar(false);
-      renderCurrentPage();
-      if (route === 'monitoring') {
-        pullStateFromFirebase(false);
+    function getTripStatusBadgeClass(status) {
+      switch (status) {
+        case 'Sudah Bongkar':
+          return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+        case 'Tiba di Tujuan':
+          return 'bg-teal-100 text-teal-800 border-teal-200';
+        case 'Kendala / Servis':
+          return 'bg-rose-100 text-rose-800 border-rose-200';
+        case 'Muat Barang':
+          return 'bg-blue-100 text-blue-800 border-blue-200';
+        default:
+          return 'bg-amber-100 text-amber-800 border-amber-200';
       }
-    }
-
-    function renderMasterAdminToolbar() {
-      const box = document.getElementById('masterAdminToolbar');
-      if (!box) return;
-      if (!isMasterUnlocked) {
-        box.innerHTML = `
-          <button type="button" onclick="openMasterUnlockModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 cursor-pointer">
-            <i data-lucide="lock" class="w-3.5 h-3.5"></i>
-            <span>Master Admin</span>
-          </button>
-        `;
-      } else {
-        box.innerHTML = `
-          <button type="button" onclick="document.getElementById('excelFileInput').click()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 cursor-pointer">
-            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
-            <span>Impor Excel</span>
-          </button>
-          <button type="button" onclick="exportExcelAKL()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100 cursor-pointer">
-            <i data-lucide="download" class="w-3.5 h-3.5"></i>
-            <span>Ekspor Excel</span>
-          </button>
-          <button type="button" onclick="downloadJsonBackup()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-800 border border-stone-300 hover:bg-stone-200 cursor-pointer">
-            <i data-lucide="database-backup" class="w-3.5 h-3.5"></i>
-            <span>Backup JSON</span>
-          </button>
-          <button type="button" onclick="document.getElementById('jsonFileInput').click()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-stone-100 text-stone-800 border border-stone-300 hover:bg-stone-200 cursor-pointer">
-            <span>Restore</span>
-          </button>
-          <button type="button" onclick="openResetConfirmModal()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 cursor-pointer">
-            <span>Reset</span>
-          </button>
-        `;
-      }
-      if (typeof lucide !== 'undefined') lucide.createIcons();
-    }
-
-    function openMasterUnlockModal() {
-      openModal(
-        'Otentikasi Master Admin',
-        `
-          <form onsubmit="confirmMasterUnlock(event)" class="space-y-3 text-xs">
-            <p class="text-stone-600">Masukkan password Master Admin untuk membuka fitur Impor/Ekspor Excel, Backup/Restore JSON, dan Reset Database.</p>
-            <input type="password" id="modalMasterPwd" placeholder="Password Master Admin" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300" required />
-            <div class="flex justify-end gap-2 pt-2">
-              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
-              <button type="submit" class="px-4 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Buka Akses</button>
-            </div>
-          </form>
-        `,
-        '',
-        'max-w-md'
-      );
-    }
-
-    function confirmMasterUnlock(e) {
-      e.preventDefault();
-      const val = document.getElementById('modalMasterPwd')?.value || '';
-      if (val !== MASTER_ADMIN_PASSWORD) {
-        showToast('Password Master Admin salah!', 'error');
-        return;
-      }
-      isMasterUnlocked = true;
-      try { sessionStorage.setItem(STORAGE_KEY_MASTER_SESSION, '1'); } catch (err) {}
-      closeModal();
-      renderMasterAdminToolbar();
-      showToast('Akses Master Admin aktif.', 'success');
     }
 
     function renderMonitoringView() {
       const logs = appState.monitoringLogs || [];
+      const bookings = appState.bookings || [];
       const pg = paginateItems(logs, 'monitoring');
 
+      // Group latest booking per Nopol to compute fleet status summary & inactivity warnings
+      const fleetByNopol = new Map();
+      bookings.forEach(b => {
+        const key = String(b.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '');
+        if (!key) return;
+        const prev = fleetByNopol.get(key);
+        if (!prev || String(b.tanggal || '').localeCompare(String(prev.tanggal || '')) > 0 || String(b.idbooking || '').localeCompare(String(prev.idbooking || '')) > 0) {
+          fleetByNopol.set(key, b);
+        }
+      });
+
+      const statusCounts = {
+        'Muat Barang': 0,
+        'Dalam Perjalanan': 0,
+        'Kendala / Servis': 0,
+        'Tiba di Tujuan': 0,
+        'Sudah Bongkar': 0
+      };
+
+      const nowMs = Date.now();
+      const warningList = [];
+
+      fleetByNopol.forEach((b, normNopol) => {
+        const st = statusCounts.hasOwnProperty(b.status) ? b.status : 'Dalam Perjalanan';
+        statusCounts[st]++;
+
+        // Check inactivity warning for active trips (not yet Sudah Bongkar)
+        if (st !== 'Sudah Bongkar') {
+          const matchingLogs = logs.filter(l =>
+            String(l.nopol || '').toUpperCase().replace(/[\s\-\/]+/g, '') === normNopol
+          );
+          let lastUpdateMs = 0;
+          matchingLogs.forEach(l => {
+            const ts = parseLogTimestampMs(l);
+            if (ts > lastUpdateMs) lastUpdateMs = ts;
+          });
+          if (!lastUpdateMs && b.lastMonitoringAtMs) {
+            lastUpdateMs = Number(b.lastMonitoringAtMs);
+          }
+
+          if (!lastUpdateMs) {
+            // Active order has never sent a monitoring update yet
+            const orderStartStr = `${b.tanggal || getTodayISO()}T${b.jamMuat || '08:00'}:00`;
+            const startMs = new Date(orderStartStr).getTime();
+            const diffMins = !isNaN(startMs) && nowMs > startMs ? Math.floor((nowMs - startMs) / 60000) : 120;
+            if (diffMins >= 90) {
+              warningList.push({
+                nopol: b.nopol,
+                idbooking: b.idbooking,
+                driver: b.driver || '-',
+                rute: `${b.origin || '-'} → ${b.destinasi || '-'}`,
+                status: st,
+                diffMins,
+                level: diffMins >= 120 ? 'red' : 'yellow',
+                lastLabel: 'Belum ada update sama sekali'
+              });
+            }
+          } else {
+            const diffMins = Math.floor((nowMs - lastUpdateMs) / 60000);
+            if (diffMins >= 90) {
+              const lastDate = new Date(lastUpdateMs);
+              const hh = String(lastDate.getHours()).padStart(2, '0');
+              const mm = String(lastDate.getMinutes()).padStart(2, '0');
+              warningList.push({
+                nopol: b.nopol,
+                idbooking: b.idbooking,
+                driver: b.driver || '-',
+                rute: `${b.origin || '-'} → ${b.destinasi || '-'}`,
+                status: st,
+                diffMins,
+                level: diffMins >= 120 ? 'red' : 'yellow',
+                lastLabel: `Update terakhir pukul ${hh}:${mm} WIB (${formatElapsedMinutes(diffMins)} lalu)`
+              });
+            }
+          }
+        }
+      });
+
+      warningList.sort((a, b) => b.diffMins - a.diffMins);
+      const redCount = warningList.filter(w => w.level === 'red').length;
+      const yellowCount = warningList.filter(w => w.level === 'yellow').length;
+
       return `
-        <div class="bg-slate-950 text-slate-200 rounded-2xl border border-slate-800 shadow-xl overflow-hidden">
-          <div class="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="font-display font-bold text-white text-base">Tabel Monitoring Perjalanan Live</h3>
-              <p class="text-xs text-slate-400">Data langsung dari laporan kamera GPS &amp; timestamp driver</p>
+        <div class="space-y-5">
+          <!-- Mini Dashboard Ringkasan Status Armada -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div class="bg-white p-4 rounded-2xl border border-stone-200/90 shadow-xs">
+              <div class="text-[11px] font-semibold text-stone-500">Total Armada Aktif</div>
+              <div class="font-display font-extrabold text-2xl text-espresso-900 mt-1">${fleetByNopol.size} <span class="text-xs font-medium text-stone-400">Unit</span></div>
             </div>
-            <button type="button" onclick="openDriverLoginModal()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer">
-              + Input via Portal Driver
-            </button>
+            <div class="bg-white p-4 rounded-2xl border border-blue-200/80 shadow-xs">
+              <div class="text-[11px] font-semibold text-blue-700">Muat Barang</div>
+              <div class="font-display font-extrabold text-2xl text-blue-900 mt-1">${statusCounts['Muat Barang']} <span class="text-xs font-medium text-blue-500">Armada</span></div>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-xs">
+              <div class="text-[11px] font-semibold text-amber-700">Dalam Perjalanan</div>
+              <div class="font-display font-extrabold text-2xl text-amber-900 mt-1">${statusCounts['Dalam Perjalanan']} <span class="text-xs font-medium text-amber-600">Armada</span></div>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-rose-200/80 shadow-xs">
+              <div class="text-[11px] font-semibold text-rose-700">Kendala / Servis</div>
+              <div class="font-display font-extrabold text-2xl text-rose-800 mt-1">${statusCounts['Kendala / Servis']} <span class="text-xs font-medium text-rose-500">Armada</span></div>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-teal-200/80 shadow-xs">
+              <div class="text-[11px] font-semibold text-teal-700">Tiba di Tujuan</div>
+              <div class="font-display font-extrabold text-2xl text-teal-900 mt-1">${statusCounts['Tiba di Tujuan']} <span class="text-xs font-medium text-teal-600">Armada</span></div>
+            </div>
+            <div class="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-xs">
+              <div class="text-[11px] font-semibold text-emerald-700">Sudah Bongkar</div>
+              <div class="font-display font-extrabold text-2xl text-emerald-800 mt-1">${statusCounts['Sudah Bongkar']} <span class="text-xs font-medium text-emerald-600">Armada</span></div>
+            </div>
           </div>
-          <div class="overflow-x-auto">
-            <table class="w-full text-xs text-left border-collapse">
-              <thead class="bg-slate-900/90 text-slate-400 uppercase text-[11px] tracking-wider border-b border-slate-800">
-                <tr>
-                  <th class="py-3.5 px-4">NO</th>
-                  <th class="py-3.5 px-4">WAKTU INPUT</th>
-                  <th class="py-3.5 px-4">WAKTU TIMESTAMP</th>
-                  <th class="py-3.5 px-4">NOMOR POLISI</th>
-                  <th class="py-3.5 px-4">NO. SURAT JALAN / DO</th>
-                  <th class="py-3.5 px-4">DRIVER 1</th>
-                  <th class="py-3.5 px-4">DRIVER 2</th>
-                  <th class="py-3.5 px-4">RUTE (ASAL &rarr; TUJUAN)</th>
-                  <th class="py-3.5 px-4">LOKASI DILAPORKAN</th>
-                  <th class="py-3.5 px-4 text-right">FOTO BUKTI</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-800/80">
-                ${pg.slice.length === 0 ? `
-                  <tr><td colspan="10" class="py-10 text-center text-slate-500">Belum ada laporan monitoring perjalanan dari driver.</td></tr>
-                ` : pg.slice.map((log, idx) => `
-                  <tr class="hover:bg-slate-900/60 transition">
-                    <td class="py-3.5 px-4 text-slate-400 font-mono">${pg.startNum + idx}</td>
-                    <td class="py-3.5 px-4 whitespace-nowrap text-slate-300 font-mono">${formatDateDisplay(log.inputDate)} &bull; ${escapeHtml(log.inputTime)}</td>
-                    <td class="py-3.5 px-4 whitespace-nowrap text-cyan-400 font-bold font-mono">${formatDateDisplay(log.captureDate)} &bull; ${escapeHtml(log.captureTime)}</td>
-                    <td class="py-3.5 px-4 whitespace-nowrap font-extrabold text-white tracking-wide">${escapeHtml(log.nopol)}</td>
-                    <td class="py-3.5 px-4 whitespace-nowrap">
-                      <span class="px-2.5 py-1 rounded-md bg-cyan-950/80 border border-cyan-700/60 text-cyan-300 font-mono font-semibold text-[11px]">${escapeHtml(log.nomorSuratJalan || '-')}</span>
-                    </td>
-                    <td class="py-3.5 px-4">
-                      <div class="font-bold text-white">${escapeHtml(log.driverName)}</div>
-                      <div class="text-[11px] text-slate-400 font-mono">${escapeHtml(log.driverHp)}</div>
-                    </td>
-                    <td class="py-3.5 px-4 text-slate-300">${escapeHtml(log.driver2 || '-')}</td>
-                    <td class="py-3.5 px-4 whitespace-nowrap font-semibold text-slate-200">${escapeHtml(log.origin)} <span class="text-cyan-400">&rarr;</span> ${escapeHtml(log.destinasi)}</td>
-                    <td class="py-3.5 px-4 font-semibold text-white">${escapeHtml(log.lokasi)}</td>
-                    <td class="py-3.5 px-4 text-right whitespace-nowrap">
-                      ${log.photoDataUrl ? `
-                        <button type="button" onclick="openPhotoLightbox('${log.id}')" class="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 font-semibold text-[11px] cursor-pointer">
-                          <img src="${log.photoDataUrl}" alt="Thumb" class="w-6 h-5 object-cover rounded" />
-                          <span>Foto</span>
-                        </button>
-                      ` : '<span class="text-slate-500">-</span>'}
-                    </td>
+
+          <!-- Peringatan Keterlambatan Update Perjalanan (1 Jam 30 Menit Kuning, 2 Jam Merah) -->
+          <div class="bg-white rounded-2xl border border-stone-200/90 shadow-xs p-4 sm:p-5 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center">
+                  <i data-lucide="bell-ring" class="w-4 h-4"></i>
+                </span>
+                <div>
+                  <h4 class="font-display font-bold text-espresso-900 text-sm">Peringatan Armada Belum Update Perjalanan</h4>
+                  <p class="text-[11px] text-stone-500">Pemantauan otomatis interval laporan driver aktif</p>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300">Kuning (&ge; 1 Jam 30 Mnt): ${yellowCount}</span>
+                <span class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-900 border border-rose-300">Merah (&ge; 2 Jam): ${redCount}</span>
+              </div>
+            </div>
+
+            ${warningList.length === 0 ? `
+              <div class="p-3.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
+                <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+                <span>Seluruh armada aktif telah melakukan update perjalanan dalam batas waktu normal (&lt; 1 jam 30 menit).</span>
+              </div>
+            ` : `
+              <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                ${warningList.map(w => {
+                  const isRed = w.level === 'red';
+                  return `
+                    <div class="p-3.5 rounded-xl border-2 ${isRed ? 'bg-rose-50/90 border-rose-500 text-rose-950' : 'bg-amber-50/90 border-amber-400 text-amber-950'} flex flex-col justify-between gap-1.5 text-xs">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-display font-extrabold text-sm tracking-wide">${escapeHtml(w.nopol)}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${isRed ? 'bg-rose-600 text-white' : 'bg-amber-500 text-espresso-950'}">
+                          ${isRed ? 'URGENT ≥ 2 JAM' : 'PERINGATAN ≥ 1J 30M'}
+                        </span>
+                      </div>
+                      <div class="font-semibold">${escapeHtml(w.idbooking)} • ${escapeHtml(w.rute)}</div>
+                      <div class="text-[11px] opacity-85">Driver: <strong>${escapeHtml(w.driver)}</strong> • Status: ${escapeHtml(w.status)}</div>
+                      <div class="text-[11px] font-mono font-bold pt-1 border-t ${isRed ? 'border-rose-200 text-rose-800' : 'border-amber-200 text-amber-900'}">
+                        ${escapeHtml(w.lastLabel)}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </div>
+
+          <!-- Tabel Monitoring Perjalanan (Tema Kertas Kerja AKL: Ivory, Espresso & Terracotta) -->
+          <div class="bg-white rounded-2xl border border-stone-200/90 shadow-xs overflow-hidden">
+            <div class="px-5 py-4 bg-ivory-100/80 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="font-display font-bold text-espresso-900 text-base">Tabel Log Monitoring Perjalanan</h3>
+                <p class="text-xs text-stone-500">Rekaman real-time lokasi GPS, foto bukti ber-watermark &amp; status armada</p>
+              </div>
+              <button type="button" onclick="openDriverLoginModal()" class="px-4 py-2 rounded-xl bg-terracotta-600 hover:bg-terracotta-700 text-white text-xs font-bold shadow-xs cursor-pointer transition">
+                + Input via Portal Driver
+              </button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left border-collapse">
+                <thead class="bg-espresso-900 text-ivory-50 uppercase text-[11px] tracking-wider border-b border-stone-700">
+                  <tr>
+                    <th class="py-3.5 px-4">NO</th>
+                    <th class="py-3.5 px-4">WAKTU INPUT</th>
+                    <th class="py-3.5 px-4">WAKTU TIMESTAMP</th>
+                    <th class="py-3.5 px-4">NOMOR POLISI</th>
+                    <th class="py-3.5 px-4">NO. SURAT JALAN / DO</th>
+                    <th class="py-3.5 px-4">DRIVER 1</th>
+                    <th class="py-3.5 px-4">DRIVER 2</th>
+                    <th class="py-3.5 px-4">RUTE (ASAL &rarr; TUJUAN)</th>
+                    <th class="py-3.5 px-4">LOKASI &amp; STATUS</th>
+                    <th class="py-3.5 px-4 text-right">FOTO BUKTI</th>
                   </tr>
-                `).join('')}
-              </tbody>
-            </table>
+                </thead>
+                <tbody class="divide-y divide-stone-200/80">
+                  ${pg.slice.length === 0 ? `
+                    <tr><td colspan="10" class="py-10 text-center text-stone-400">Belum ada laporan monitoring perjalanan dari driver.</td></tr>
+                  ` : pg.slice.map((log, idx) => {
+                    const d2Name = log.driver2Name && log.driver2Name !== '-' ? log.driver2Name : (log.driver2 && log.driver2 !== '-' ? log.driver2 : '-');
+                    const d2Hp = log.driver2Hp || '';
+                    return `
+                      <tr class="hover:bg-ivory-50 transition">
+                        <td class="py-3.5 px-4 text-stone-500 font-mono">${pg.startNum + idx}</td>
+                        <td class="py-3.5 px-4 whitespace-nowrap text-stone-700 font-mono">${formatDateDisplay(log.inputDate)} &bull; ${escapeHtml(log.inputTime)}</td>
+                        <td class="py-3.5 px-4 whitespace-nowrap text-terracotta-700 font-bold font-mono">${formatDateDisplay(log.captureDate)} &bull; ${escapeHtml(log.captureTime)}</td>
+                        <td class="py-3.5 px-4 whitespace-nowrap font-extrabold text-espresso-900 tracking-wide">${escapeHtml(log.nopol)}</td>
+                        <td class="py-3.5 px-4 whitespace-nowrap">
+                          <span class="px-2.5 py-1 rounded-lg bg-terracotta-50 border border-terracotta-200 text-terracotta-800 font-mono font-semibold text-[11px]">${escapeHtml(log.nomorSuratJalan || '-')}</span>
+                        </td>
+                        <td class="py-3.5 px-4">
+                          <div class="font-bold text-espresso-900">${escapeHtml(log.driverName)}</div>
+                          <div class="text-[11px] text-stone-500 font-mono">${escapeHtml(log.driverHp)}</div>
+                        </td>
+                        <td class="py-3.5 px-4">
+                          <div class="font-semibold text-espresso-900">${escapeHtml(d2Name)}</div>
+                          ${d2Hp ? `<div class="text-[11px] text-stone-500 font-mono">${escapeHtml(d2Hp)}</div>` : ''}
+                        </td>
+                        <td class="py-3.5 px-4 whitespace-nowrap font-semibold text-espresso-900">${escapeHtml(log.origin)} <span class="text-terracotta-600">&rarr;</span> ${escapeHtml(log.destinasi)}</td>
+                        <td class="py-3.5 px-4">
+                          <div class="font-semibold text-espresso-900">${escapeHtml(log.lokasi)}</div>
+                          <span class="inline-block mt-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${getTripStatusBadgeClass(log.statusTrip)}">${escapeHtml(log.statusTrip || 'Dalam Perjalanan')}</span>
+                        </td>
+                        <td class="py-3.5 px-4 text-right whitespace-nowrap">
+                          ${log.photoDataUrl ? `
+                            <button type="button" onclick="openPhotoLightbox('${log.id}')" class="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-ivory-100 hover:bg-terracotta-50 border border-stone-300 hover:border-terracotta-300 text-espresso-900 font-semibold text-[11px] cursor-pointer transition">
+                              <img src="${log.photoDataUrl}" alt="Thumb" class="w-6 h-5 object-cover rounded" />
+                              <span>Foto</span>
+                            </button>
+                          ` : '<span class="text-stone-400">-</span>'}
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${renderPaginationBar(pg, 'monitoring', false)}
           </div>
-          ${renderPaginationBar(pg, 'monitoring', false)}
         </div>
       `;
     }
