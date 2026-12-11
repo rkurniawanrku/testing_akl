@@ -1775,12 +1775,16 @@
                           <span class="inline-block mt-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${getTripStatusBadgeClass(log.statusTrip)}">${escapeHtml(log.statusTrip || 'Dalam Perjalanan')}</span>
                         </td>
                         <td class="py-3.5 px-4 text-right whitespace-nowrap">
-                          ${log.photoDataUrl ? `
-                            <button type="button" onclick="openPhotoLightbox('${log.id}')" class="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-ivory-100 hover:bg-terracotta-50 border border-stone-300 hover:border-terracotta-300 text-espresso-900 font-semibold text-[11px] cursor-pointer transition">
-                              <img src="${log.photoDataUrl}" alt="Thumb" class="w-6 h-5 object-cover rounded" />
-                              <span>Foto</span>
-                            </button>
-                          ` : '<span class="text-stone-400">-</span>'}
+                          <div class="inline-flex items-center justify-end gap-1.5">
+                            ${log.photoDataUrl ? `
+                              <button type="button" onclick="openPhotoLightbox('${log.id}')" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-ivory-100 hover:bg-terracotta-50 border border-stone-300 hover:border-terracotta-300 text-espresso-900 font-semibold text-[11px] cursor-pointer transition">
+                                <img src="${log.photoDataUrl}" alt="Thumb" class="w-6 h-5 object-cover rounded" />
+                                <span>Foto</span>
+                              </button>
+                            ` : '<span class="text-stone-400 text-[11px] mr-1">-</span>'}
+                            <button type="button" onclick="openEditMonitoringModal('${log.id}')" class="px-2.5 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
+                            <button type="button" onclick="deleteErpRecord('monitoringLogs', '${log.id}', 'Log Monitoring ${escapeHtml(log.nopol)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                          </div>
                         </td>
                       </tr>
                     `;
@@ -1792,6 +1796,127 @@
           </div>
         </div>
       `;
+    }
+
+    function openEditMonitoringModal(logId) {
+      const log = (appState.monitoringLogs || []).find(l => l.id === logId);
+      if (!log) return;
+      openModal(
+        `Edit Log Monitoring — ${log.nopol} (${log.idbooking})`,
+        `
+          <form onsubmit="saveEditMonitoringModal(event)" class="space-y-3.5 text-xs">
+            <input type="hidden" name="id" value="${log.id}" />
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Nomor Polisi *</label><input type="text" name="nopol" value="${escapeHtml(log.nopol)}" class="w-full px-3 py-2 rounded-xl border border-stone-300 uppercase font-bold" required /></div>
+              <div><label class="block font-semibold mb-1">No. Surat Jalan / DO</label><input type="text" name="nomorSuratJalan" value="${escapeHtml(log.nomorSuratJalan || '')}" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" /></div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Nama Driver 1 *</label><input type="text" name="driverName" value="${escapeHtml(log.driverName || '')}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">No. HP Driver 1</label><input type="text" name="driverHp" value="${escapeHtml(log.driverHp || '')}" oninput="this.value=formatPhoneDriver(this.value)" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" /></div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Nama Driver 2 / Kenek</label><input type="text" name="driver2Name" value="${escapeHtml(log.driver2Name === '-' ? '' : (log.driver2Name || ''))}" class="w-full px-3 py-2 rounded-xl border border-stone-300" /></div>
+              <div><label class="block font-semibold mb-1">No. HP Driver 2</label><input type="text" name="driver2Hp" value="${escapeHtml(log.driver2Hp || '')}" oninput="this.value=formatPhoneDriver(this.value)" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" /></div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Lokasi Dilaporkan *</label><input type="text" name="lokasi" value="${escapeHtml(log.lokasi || '')}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div>
+                <label class="block font-semibold mb-1">Status Perjalanan *</label>
+                <select name="statusTrip" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white font-semibold">
+                  ${['Muat Barang', 'Dalam Perjalanan', 'Kendala / Servis', 'Tiba di Tujuan', 'Sudah Bongkar'].map(st =>
+                    `<option value="${st}" ${log.statusTrip === st ? 'selected' : ''}>${st}</option>`
+                  ).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Simpan Perubahan</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-2xl'
+      );
+    }
+
+    function saveEditMonitoringModal(e) {
+      e.preventDefault();
+      const f = e.target;
+      const log = (appState.monitoringLogs || []).find(l => l.id === f.id.value);
+      if (!log) return;
+      log.nopol = f.nopol.value.trim().toUpperCase();
+      log.nomorSuratJalan = f.nomorSuratJalan.value.trim() || '-';
+      log.driverName = f.driverName.value.trim();
+      log.driverHp = f.driverHp.value.trim();
+      log.driver2Name = f.driver2Name.value.trim() || '-';
+      log.driver2Hp = f.driver2Hp.value.trim();
+      log.lokasi = f.lokasi.value.trim();
+      log.statusTrip = f.statusTrip.value;
+
+      const linkedBkg = (appState.bookings || []).find(b => b.id === log.bookingId);
+      if (linkedBkg) linkedBkg.status = log.statusTrip;
+
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast('Data log monitoring berhasil diperbarui.', 'success');
+    }
+
+    function deleteErpRecord(collectionKey, id, label = 'data ini') {
+      openModal(
+        'Konfirmasi Hapus Data',
+        `
+          <div class="space-y-4 text-xs">
+            <p class="text-stone-700">Yakin ingin menghapus <strong>${escapeHtml(label)}</strong>? Data dan jurnal terkait yang terhubung akan ikut dibersihkan.</p>
+            <div class="flex justify-end gap-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="button" onclick="confirmDeleteErpRecord('${collectionKey}', '${id}')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">Ya, Hapus</button>
+            </div>
+          </div>
+        `,
+        '',
+        'max-w-md'
+      );
+    }
+
+    function confirmDeleteErpRecord(collectionKey, id) {
+      if (collectionKey === 'bookings') {
+        const b = (appState.bookings || []).find(x => x.id === id);
+        if (b) {
+          appState.jurnal = (appState.jurnal || []).filter(j => j.ref !== `REV-${b.idbooking}` && j.ref !== `HPP-${b.idbooking}`);
+          appState.bookings = appState.bookings.filter(x => x.id !== id);
+        }
+      } else if (collectionKey === 'invoices') {
+        const inv = (appState.invoices || []).find(x => x.id === id);
+        if (inv) {
+          (inv.bookingIds || []).forEach(bid => {
+            const b = (appState.bookings || []).find(x => x.id === bid);
+            if (b && b.noInvoice === inv.noInvoice) {
+              b.noInvoice = '';
+              b.tglInv = '';
+              b.tglJto = '';
+              b.tglBayar = '';
+              b.nominalPembayaran = 0;
+            }
+          });
+          appState.jurnal = (appState.jurnal || []).filter(j => j.ref !== `INV-PAY-${inv.noInvoice}`);
+          appState.invoices = appState.invoices.filter(x => x.id !== id);
+        }
+      } else if (collectionKey === 'biayaOperasional') {
+        appState.biayaOperasional = (appState.biayaOperasional || []).filter(x => x.id !== id);
+        appState.jurnal = (appState.jurnal || []).filter(j => j.ref !== id);
+      } else if (collectionKey === 'aktiva') {
+        appState.aktiva = (appState.aktiva || []).filter(x => x.id !== id);
+        appState.jurnal = (appState.jurnal || []).filter(j => j.ref !== `ASSET-ACQ-${id}` && !String(j.ref || '').startsWith(`DEPR-${id}-`));
+      } else if (Array.isArray(appState[collectionKey])) {
+        appState[collectionKey] = appState[collectionKey].filter(x => x.id !== id);
+      }
+
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast('Data berhasil dihapus.', 'info');
     }
 
     function renderCurrentPage() {
@@ -2001,8 +2126,9 @@
                     <td class="p-3 text-right font-mono font-semibold">${formatRupiah(b.totalSelling)}</td>
                     <td class="p-3 text-right font-mono">${formatRupiah(b.totalBuying)}</td>
                     <td class="p-3 text-right font-mono font-bold text-emerald-700">${formatRupiah(b.margin)}</td>
-                    <td class="p-3 text-center">
+                    <td class="p-3 text-center whitespace-nowrap space-x-1">
                       <button type="button" onclick="openBookingFormModal('${b.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 font-semibold text-[11px] cursor-pointer">Edit</button>
+                      <button type="button" onclick="deleteErpRecord('bookings', '${b.id}', 'Booking ${escapeHtml(b.idbooking)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
                     </td>
                   </tr>
                 `).join('')}
@@ -2191,7 +2317,9 @@
                     <td class="p-3"><span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${inv.status === 'Lunas' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${escapeHtml(inv.status)}</span></td>
                     <td class="p-3 text-center space-x-1 whitespace-nowrap">
                       ${inv.status !== 'Lunas' ? `<button type="button" onclick="settleErpInvoice('${inv.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">Lunasi</button>` : ''}
-                      <button type="button" onclick="openInvoicePdfPreview('${inv.id}')" class="px-2.5 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Preview PDF</button>
+                      <button type="button" onclick="openInvoicePdfPreview('${inv.id}')" class="px-2.5 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">PDF</button>
+                      <button type="button" onclick="openEditInvoiceModal('${inv.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 text-[11px] font-semibold cursor-pointer">Edit</button>
+                      <button type="button" onclick="deleteErpRecord('invoices', '${inv.id}', 'Invoice ${escapeHtml(inv.noInvoice)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer">Hapus</button>
                     </td>
                   </tr>
                 `).join('')}
@@ -2201,6 +2329,95 @@
           ${renderPaginationBar(pg, 'invoice', false)}
         </div>
       `;
+    }
+
+    function openEditInvoiceModal(invId) {
+      const inv = (appState.invoices || []).find(i => i.id === invId);
+      if (!inv) return;
+      openModal(
+        `Edit Invoice — ${inv.noInvoice}`,
+        `
+          <form onsubmit="saveEditInvoiceModal(event)" class="space-y-3.5 text-xs">
+            <input type="hidden" name="id" value="${inv.id}" />
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label class="block font-semibold mb-1">Nomor Invoice *</label><input type="text" name="noInvoice" value="${escapeHtml(inv.noInvoice)}" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono font-bold" required /></div>
+              <div><label class="block font-semibold mb-1">Tanggal Invoice *</label><input type="date" name="tglInv" value="${inv.tglInv}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Jatuh Tempo *</label><input type="date" name="tglJto" value="${inv.tglJto}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div><label class="block font-semibold mb-1">PPN (%)</label><input type="number" step="0.1" name="ppnPct" value="${inv.ppnPct || 0}" class="w-full px-3 py-2 rounded-xl border border-stone-300" /></div>
+              <div><label class="block font-semibold mb-1">Potongan PPh 23 (%)</label><input type="number" step="0.1" name="pphPct" value="${inv.pphPct || 0}" class="w-full px-3 py-2 rounded-xl border border-stone-300" /></div>
+              <div>
+                <label class="block font-semibold mb-1">Status Pembayaran</label>
+                <select name="status" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white font-semibold">
+                  <option value="Belum Lunas" ${inv.status !== 'Lunas' ? 'selected' : ''}>Belum Lunas</option>
+                  <option value="Lunas" ${inv.status === 'Lunas' ? 'selected' : ''}>Lunas</option>
+                </select>
+              </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Simpan Invoice</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-xl'
+      );
+    }
+
+    function saveEditInvoiceModal(e) {
+      e.preventDefault();
+      const f = e.target;
+      const inv = (appState.invoices || []).find(i => i.id === f.id.value);
+      if (!inv) return;
+      const oldNo = inv.noInvoice;
+      const newNo = f.noInvoice.value.trim();
+      const ppnPct = parseNumber(f.ppnPct.value);
+      const pphPct = parseNumber(f.pphPct.value);
+      const sub = parseNumber(inv.subtotalSelling);
+
+      inv.noInvoice = newNo;
+      inv.tglInv = f.tglInv.value;
+      inv.tglJto = f.tglJto.value;
+      inv.ppnPct = ppnPct;
+      inv.ppnNominal = Math.round(sub * ppnPct / 100);
+      inv.pphPct = pphPct;
+      inv.pphNominal = Math.round(sub * pphPct / 100);
+      inv.totalTagihan = sub + inv.ppnNominal - inv.pphNominal;
+      inv.status = f.status.value;
+
+      if (oldNo !== newNo) {
+        appState.jurnal = (appState.jurnal || []).filter(j => j.ref !== `INV-PAY-${oldNo}`);
+      }
+
+      (inv.bookingIds || []).forEach(bid => {
+        const b = (appState.bookings || []).find(x => x.id === bid);
+        if (b) {
+          b.noInvoice = newNo;
+          b.tglInv = inv.tglInv;
+          b.tglJto = inv.tglJto;
+          if (inv.status !== 'Lunas') {
+            b.tglBayar = '';
+            b.nominalPembayaran = 0;
+          }
+        }
+      });
+
+      if (inv.status !== 'Lunas') {
+        inv.tglBayar = '';
+        inv.nominalPembayaran = 0;
+        appState.jurnal = (appState.jurnal || []).filter(j => j.ref !== `INV-PAY-${newNo}`);
+      } else {
+        settleErpInvoice(inv.id);
+        closeModal();
+        return;
+      }
+
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast(`Invoice ${newNo} berhasil diperbarui.`, 'success');
     }
 
     function openCreateInvoiceModal() {
@@ -2556,7 +2773,10 @@
                       <td class="p-3 text-[11px] text-stone-500">${escapeHtml(x.akunBeban)}</td>
                       <td class="p-3 font-semibold">${escapeHtml(x.keterangan)}</td>
                       <td class="p-3 text-right font-mono font-bold">${formatRupiah(x.nominal)}</td>
-                      <td class="p-3 text-center"><button type="button" onclick="deleteErpBiayaOperasional('${x.id}')" class="text-rose-600 hover:underline font-semibold cursor-pointer">Hapus</button></td>
+                      <td class="p-3 text-center whitespace-nowrap space-x-1">
+                        <button type="button" onclick="openEditBiayaOpsModal('${x.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
+                        <button type="button" onclick="deleteErpRecord('biayaOperasional', '${x.id}', 'Biaya ${escapeHtml(x.keterangan)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                      </td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -2566,6 +2786,59 @@
           </div>
         </div>
       `;
+    }
+
+    function openEditBiayaOpsModal(id) {
+      const item = (appState.biayaOperasional || []).find(x => x.id === id);
+      if (!item) return;
+      openModal(
+        'Edit Biaya Operasional',
+        `
+          <form onsubmit="saveEditBiayaOpsModal(event)" class="space-y-3 text-xs">
+            <input type="hidden" name="id" value="${item.id}" />
+            <div><label class="block font-semibold mb-1">Tanggal *</label><input type="date" name="tanggal" value="${item.tanggal}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div>
+              <label class="block font-semibold mb-1">Akun Beban *</label>
+              <select name="akunBeban" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white">
+                <option value="${COA.BEBAN_OPERASIONAL}" ${item.akunBeban === COA.BEBAN_OPERASIONAL ? 'selected' : ''}>${COA.BEBAN_OPERASIONAL}</option>
+                <option value="${COA.BEBAN_LAIN}" ${item.akunBeban === COA.BEBAN_LAIN ? 'selected' : ''}>${COA.BEBAN_LAIN}</option>
+              </select>
+            </div>
+            <div><label class="block font-semibold mb-1">Keterangan *</label><input type="text" name="keterangan" value="${escapeHtml(item.keterangan)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div><label class="block font-semibold mb-1">Nominal (Rp) *</label><input type="number" name="nominal" value="${item.nominal}" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Simpan Perubahan</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-md'
+      );
+    }
+
+    function saveEditBiayaOpsModal(e) {
+      e.preventDefault();
+      const f = e.target;
+      const item = (appState.biayaOperasional || []).find(x => x.id === f.id.value);
+      if (!item) return;
+      item.tanggal = f.tanggal.value;
+      item.akunBeban = f.akunBeban.value;
+      item.keterangan = f.keterangan.value.trim();
+      item.nominal = parseNumber(f.nominal.value);
+      upsertErpJournal({
+        ref: item.id,
+        tanggal: item.tanggal,
+        keterangan: `Biaya Operasional: ${item.keterangan}`,
+        entries: [
+          { akun: item.akunBeban, debit: item.nominal, kredit: 0 },
+          { akun: COA.KAS_BANK, debit: 0, kredit: item.nominal }
+        ]
+      });
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast('Biaya operasional berhasil diperbarui.', 'success');
     }
 
     function addErpBiayaOperasional(e) {
@@ -2631,7 +2904,7 @@
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">Nama Biaya</th><th class="p-3">Akun Beban</th><th class="p-3 text-center">Jatuh Tempo</th><th class="p-3 text-right">Nominal</th><th class="p-3 text-center">Posting Jurnal</th></tr>
+                  <tr><th class="p-3">Nama Biaya</th><th class="p-3">Akun Beban</th><th class="p-3 text-center">Jatuh Tempo</th><th class="p-3 text-right">Nominal</th><th class="p-3 text-center">Aksi &amp; Jurnal</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-100">
                   ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada jadwal biaya rutin bulanan.</td></tr>` : pg.slice.map(r => {
@@ -2642,10 +2915,12 @@
                         <td class="p-3 text-[11px] text-stone-500">${escapeHtml(r.akunBeban)}</td>
                         <td class="p-3 text-center">Tgl ${r.tglJatuhTempo || 1}</td>
                         <td class="p-3 text-right font-mono font-bold">${formatRupiah(r.nominal)}</td>
-                        <td class="p-3 text-center">
-                          <button type="button" onclick="postErpBiayaRutin('${r.id}')" class="px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${posted ? 'bg-emerald-100 text-emerald-800' : 'bg-espresso-900 text-white'}">
-                            ${posted ? 'Terposting (' + curPeriod + ')' : 'Posting Bulan Ini'}
+                        <td class="p-3 text-center whitespace-nowrap space-x-1">
+                          <button type="button" onclick="postErpBiayaRutin('${r.id}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${posted ? 'bg-emerald-100 text-emerald-800' : 'bg-espresso-900 text-white'}">
+                            ${posted ? 'Terposting (' + curPeriod + ')' : 'Posting'}
                           </button>
+                          <button type="button" onclick="openEditBiayaRutinModal('${r.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
+                          <button type="button" onclick="deleteErpRecord('biayaRutin', '${r.id}', 'Biaya Rutin ${escapeHtml(r.nama)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
                         </td>
                       </tr>
                     `;
@@ -2657,6 +2932,52 @@
           </div>
         </div>
       `;
+    }
+
+    function openEditBiayaRutinModal(id) {
+      const r = (appState.biayaRutin || []).find(x => x.id === id);
+      if (!r) return;
+      openModal(
+        'Edit Biaya Rutin Bulanan',
+        `
+          <form onsubmit="saveEditBiayaRutinModal(event)" class="space-y-3 text-xs">
+            <input type="hidden" name="id" value="${r.id}" />
+            <div><label class="block font-semibold mb-1">Nama Biaya Rutin *</label><input type="text" name="nama" value="${escapeHtml(r.nama)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div>
+              <label class="block font-semibold mb-1">Akun Beban *</label>
+              <select name="akunBeban" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white">
+                <option value="${COA.BEBAN_SEWA_KANTOR}" ${r.akunBeban === COA.BEBAN_SEWA_KANTOR ? 'selected' : ''}>${COA.BEBAN_SEWA_KANTOR}</option>
+                <option value="${COA.BEBAN_OPERASIONAL}" ${r.akunBeban === COA.BEBAN_OPERASIONAL ? 'selected' : ''}>${COA.BEBAN_OPERASIONAL}</option>
+              </select>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Nominal / Bulan *</label><input type="number" name="nominal" value="${r.nominal}" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+              <div><label class="block font-semibold mb-1">Tgl Jatuh Tempo</label><input type="number" name="tglJatuhTempo" value="${r.tglJatuhTempo || 10}" min="1" max="31" class="w-full px-3 py-2 rounded-xl border border-stone-300" /></div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Simpan Perubahan</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-md'
+      );
+    }
+
+    function saveEditBiayaRutinModal(e) {
+      e.preventDefault();
+      const f = e.target;
+      const r = (appState.biayaRutin || []).find(x => x.id === f.id.value);
+      if (!r) return;
+      r.nama = f.nama.value.trim();
+      r.akunBeban = f.akunBeban.value;
+      r.nominal = parseNumber(f.nominal.value);
+      r.tglJatuhTempo = parseNumber(f.tglJatuhTempo.value) || 10;
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast('Biaya rutin bulanan diperbarui.', 'success');
     }
 
     function addErpBiayaRutin(e) {
@@ -2722,7 +3043,7 @@
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">Nopol / Kode</th><th class="p-3">Tipe &amp; Mitra</th><th class="p-3">Kontrak</th><th class="p-3 text-right">Sewa / Bulan</th><th class="p-3 text-center">Jurnal</th></tr>
+                  <tr><th class="p-3">Nopol / Kode</th><th class="p-3">Tipe &amp; Mitra</th><th class="p-3">Kontrak</th><th class="p-3 text-right">Sewa / Bulan</th><th class="p-3 text-center">Aksi &amp; Jurnal</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-100">
                   ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada armada rental bulanan terdaftar.</td></tr>` : pg.slice.map(a => `
@@ -2731,7 +3052,11 @@
                       <td class="p-3"><strong>${escapeHtml(a.tipeUnit)}</strong><div class="text-[11px] text-stone-500">${escapeHtml(a.mitra)}</div></td>
                       <td class="p-3 text-[11px]">${formatDateDisplay(a.tglMulai)} s/d ${formatDateDisplay(a.tglAkhir)}</td>
                       <td class="p-3 text-right font-mono font-bold">${formatRupiah(a.sewaBulanan)}</td>
-                      <td class="p-3 text-center"><button type="button" onclick="postErpRentalArmada('${a.id}')" class="px-3 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Posting Sewa</button></td>
+                      <td class="p-3 text-center whitespace-nowrap space-x-1">
+                        <button type="button" onclick="postErpRentalArmada('${a.id}')" class="px-2.5 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Posting</button>
+                        <button type="button" onclick="openEditRentalArmadaModal('${a.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
+                        <button type="button" onclick="deleteErpRecord('rentalArmada', '${a.id}', 'Armada ${escapeHtml(a.nopol)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                      </td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -2741,6 +3066,54 @@
           </div>
         </div>
       `;
+    }
+
+    function openEditRentalArmadaModal(id) {
+      const a = (appState.rentalArmada || []).find(x => x.id === id);
+      if (!a) return;
+      openModal(
+        `Edit Armada Rental — ${a.nopol}`,
+        `
+          <form onsubmit="saveEditRentalArmadaModal(event)" class="space-y-3 text-xs">
+            <input type="hidden" name="id" value="${a.id}" />
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Kode Unit *</label><input type="text" name="kode" value="${escapeHtml(a.kode)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Nopol *</label><input type="text" name="nopol" value="${escapeHtml(a.nopol)}" class="w-full px-3 py-2 rounded-xl border border-stone-300 uppercase" required /></div>
+            </div>
+            <div><label class="block font-semibold mb-1">Tipe Unit *</label><input type="text" name="tipeUnit" value="${escapeHtml(a.tipeUnit)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div><label class="block font-semibold mb-1">Mitra / Investor *</label><input type="text" name="mitra" value="${escapeHtml(a.mitra)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div><label class="block font-semibold mb-1">Sewa Bulanan (Rp) *</label><input type="number" name="sewaBulanan" value="${a.sewaBulanan}" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Mulai</label><input type="date" name="tglMulai" value="${a.tglMulai}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Akhir</label><input type="date" name="tglAkhir" value="${a.tglAkhir}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Simpan Perubahan</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-lg'
+      );
+    }
+
+    function saveEditRentalArmadaModal(e) {
+      e.preventDefault();
+      const f = e.target;
+      const a = (appState.rentalArmada || []).find(x => x.id === f.id.value);
+      if (!a) return;
+      a.kode = f.kode.value.trim();
+      a.nopol = f.nopol.value.trim().toUpperCase();
+      a.tipeUnit = f.tipeUnit.value.trim();
+      a.mitra = f.mitra.value.trim();
+      a.sewaBulanan = parseNumber(f.sewaBulanan.value);
+      a.tglMulai = f.tglMulai.value;
+      a.tglAkhir = f.tglAkhir.value;
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast('Data armada rental berhasil diperbarui.', 'success');
     }
 
     function addErpRentalArmada(e) {
@@ -2819,15 +3192,19 @@
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">NIK / Nama</th><th class="p-3">Jabatan</th><th class="p-3">Kontrak</th><th class="p-3 text-right">Gaji Bulanan</th></tr>
+                  <tr><th class="p-3">NIK / Nama</th><th class="p-3">Jabatan</th><th class="p-3">Kontrak</th><th class="p-3 text-right">Gaji Bulanan</th><th class="p-3 text-center">Aksi</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-100">
-                  ${pg.slice.length === 0 ? `<tr><td colspan="4" class="p-8 text-center text-stone-400">Belum ada data karyawan.</td></tr>` : pg.slice.map(k => `
+                  ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada data karyawan.</td></tr>` : pg.slice.map(k => `
                     <tr>
                       <td class="p-3"><strong>${escapeHtml(k.nama)}</strong><div class="font-mono text-[11px] text-stone-400">${escapeHtml(k.nik)}</div></td>
                       <td class="p-3">${escapeHtml(k.jabatan)}</td>
                       <td class="p-3">${escapeHtml(k.statusKontrak)} <div class="text-[10px] text-stone-400">s/d ${formatDateDisplay(k.berlakuSampai)}</div></td>
                       <td class="p-3 text-right font-mono font-bold">${formatRupiah(k.gajiBulanan)}</td>
+                      <td class="p-3 text-center whitespace-nowrap space-x-1">
+                        <button type="button" onclick="openEditKaryawanModal('${k.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
+                        <button type="button" onclick="deleteErpRecord('karyawan', '${k.id}', 'Karyawan ${escapeHtml(k.nama)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                      </td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -2837,6 +3214,58 @@
           </div>
         </div>
       `;
+    }
+
+    function openEditKaryawanModal(id) {
+      const k = (appState.karyawan || []).find(x => x.id === id);
+      if (!k) return;
+      openModal(
+        `Edit Data Karyawan — ${k.nama}`,
+        `
+          <form onsubmit="saveEditKaryawanModal(event)" class="space-y-3 text-xs">
+            <input type="hidden" name="id" value="${k.id}" />
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">NIK *</label><input type="text" name="nik" value="${escapeHtml(k.nik)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Nama *</label><input type="text" name="nama" value="${escapeHtml(k.nama)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div><label class="block font-semibold mb-1">Jabatan *</label><input type="text" name="jabatan" value="${escapeHtml(k.jabatan)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block font-semibold mb-1">Status Kontrak</label>
+                <select name="statusKontrak" class="w-full px-3 py-2 rounded-xl border border-stone-300 bg-white">
+                  <option value="PKWT (Kontrak)" ${k.statusKontrak === 'PKWT (Kontrak)' ? 'selected' : ''}>PKWT (Kontrak)</option>
+                  <option value="PKWTT (Tetap)" ${k.statusKontrak === 'PKWTT (Tetap)' ? 'selected' : ''}>PKWTT (Tetap)</option>
+                </select>
+              </div>
+              <div><label class="block font-semibold mb-1">Berlaku s/d</label><input type="date" name="berlakuSampai" value="${k.berlakuSampai}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div><label class="block font-semibold mb-1">Gaji Bulanan (Rp) *</label><input type="number" name="gajiBulanan" value="${k.gajiBulanan}" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Simpan Perubahan</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-lg'
+      );
+    }
+
+    function saveEditKaryawanModal(e) {
+      e.preventDefault();
+      const f = e.target;
+      const k = (appState.karyawan || []).find(x => x.id === f.id.value);
+      if (!k) return;
+      k.nik = f.nik.value.trim();
+      k.nama = f.nama.value.trim();
+      k.jabatan = f.jabatan.value.trim();
+      k.statusKontrak = f.statusKontrak.value;
+      k.berlakuSampai = f.berlakuSampai.value;
+      k.gajiBulanan = parseNumber(f.gajiBulanan.value);
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast('Data karyawan berhasil diperbarui.', 'success');
     }
 
     function addErpKaryawan(e) {
@@ -2901,7 +3330,7 @@
             <div class="overflow-x-auto">
               <table class="w-full text-xs text-left">
                 <thead class="bg-ivory-100 text-stone-600 border-b border-stone-200 font-bold">
-                  <tr><th class="p-3">Kode / Nama Aset</th><th class="p-3 text-right">Harga Perolehan</th><th class="p-3 text-right">Akum. Susut</th><th class="p-3 text-right">Nilai Buku</th><th class="p-3 text-center">Penyusutan</th></tr>
+                  <tr><th class="p-3">Kode / Nama Aset</th><th class="p-3 text-right">Harga Perolehan</th><th class="p-3 text-right">Akum. Susut</th><th class="p-3 text-right">Nilai Buku</th><th class="p-3 text-center">Aksi &amp; Susut</th></tr>
                 </thead>
                 <tbody class="divide-y divide-stone-100">
                   ${pg.slice.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-stone-400">Belum ada data aktiva tetap.</td></tr>` : pg.slice.map(a => {
@@ -2912,7 +3341,11 @@
                         <td class="p-3 text-right font-mono">${formatRupiah(a.hargaPerolehan)}</td>
                         <td class="p-3 text-right font-mono text-rose-600">${formatRupiah(a.akumPenyusutan)}</td>
                         <td class="p-3 text-right font-mono font-bold text-blue-700">${formatRupiah(nb)}</td>
-                        <td class="p-3 text-center"><button type="button" onclick="depreciateErpAktiva('${a.id}')" class="px-3 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Susutkan Bln Ini</button></td>
+                        <td class="p-3 text-center whitespace-nowrap space-x-1">
+                          <button type="button" onclick="depreciateErpAktiva('${a.id}')" class="px-2.5 py-1 rounded-lg bg-espresso-900 text-white text-[11px] font-bold cursor-pointer">Susutkan</button>
+                          <button type="button" onclick="openEditAktivaModal('${a.id}')" class="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-espresso-900 font-semibold text-[11px] cursor-pointer">Edit</button>
+                          <button type="button" onclick="deleteErpRecord('aktiva', '${a.id}', 'Aktiva ${escapeHtml(a.nama)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] cursor-pointer">Hapus</button>
+                        </td>
                       </tr>
                     `;
                   }).join('')}
@@ -2923,6 +3356,61 @@
           </div>
         </div>
       `;
+    }
+
+    function openEditAktivaModal(id) {
+      const a = (appState.aktiva || []).find(x => x.id === id);
+      if (!a) return;
+      openModal(
+        `Edit Aktiva Tetap — ${a.kode}`,
+        `
+          <form onsubmit="saveEditAktivaModal(event)" class="space-y-3 text-xs">
+            <input type="hidden" name="id" value="${a.id}" />
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Kode Aset *</label><input type="text" name="kode" value="${escapeHtml(a.kode)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Tgl Perolehan *</label><input type="date" name="tglPerolehan" value="${a.tglPerolehan}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            </div>
+            <div><label class="block font-semibold mb-1">Nama Aktiva *</label><input type="text" name="nama" value="${escapeHtml(a.nama)}" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+            <div><label class="block font-semibold mb-1">Harga Perolehan (Rp) *</label><input type="number" name="hargaPerolehan" value="${a.hargaPerolehan}" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" required /></div>
+            <div class="grid grid-cols-2 gap-3">
+              <div><label class="block font-semibold mb-1">Umur (Bulan)</label><input type="number" name="umurBulan" value="${a.umurBulan || 60}" min="1" class="w-full px-3 py-2 rounded-xl border border-stone-300" required /></div>
+              <div><label class="block font-semibold mb-1">Nilai Residu (Rp)</label><input type="number" name="nilaiResidu" value="${a.nilaiResidu || 0}" min="0" class="w-full px-3 py-2 rounded-xl border border-stone-300 font-mono" /></div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl bg-stone-100 font-semibold">Batal</button>
+              <button type="submit" class="px-5 py-2 rounded-xl bg-terracotta-600 text-white font-bold">Simpan Perubahan</button>
+            </div>
+          </form>
+        `,
+        '',
+        'max-w-lg'
+      );
+    }
+
+    function saveEditAktivaModal(e) {
+      e.preventDefault();
+      const f = e.target;
+      const a = (appState.aktiva || []).find(x => x.id === f.id.value);
+      if (!a) return;
+      a.kode = f.kode.value.trim();
+      a.tglPerolehan = f.tglPerolehan.value;
+      a.nama = f.nama.value.trim();
+      a.hargaPerolehan = parseNumber(f.hargaPerolehan.value);
+      a.umurBulan = parseNumber(f.umurBulan.value) || 60;
+      a.nilaiResidu = parseNumber(f.nilaiResidu.value);
+      upsertErpJournal({
+        ref: `ASSET-ACQ-${a.id}`,
+        tanggal: a.tglPerolehan,
+        keterangan: `Perolehan Aktiva Tetap: ${a.nama} (${a.kode})`,
+        entries: [
+          { akun: COA.AKTIVA_TETAP, debit: a.hargaPerolehan, kredit: 0 },
+          { akun: COA.KAS_BANK, debit: 0, kredit: a.hargaPerolehan }
+        ]
+      });
+      saveState();
+      closeModal();
+      renderCurrentPage();
+      showToast('Data aktiva tetap & jurnal perolehan diperbarui.', 'success');
     }
 
     function addErpAktiva(e) {
@@ -3013,7 +3501,7 @@
                               <td class="py-2 px-3 text-right font-mono w-36">${e.kredit > 0 ? formatRupiah(e.kredit) : '-'}</td>
                             </tr>
                           `).join('')}
-                          <tr><td colspan="3" class="pb-2 px-3 text-[11px] italic text-stone-500">${escapeHtml(j.keterangan)}</td></tr>
+                          <tr><td colspan="3" class="pb-2 px-3 text-[11px] italic text-stone-500 flex items-center justify-between gap-2"><span>${escapeHtml(j.keterangan)}</span><button type="button" onclick="deleteErpRecord('jurnal', '${j.id}', 'Jurnal ${escapeHtml(j.ref)}')" class="not-italic text-rose-600 hover:underline font-semibold cursor-pointer">Hapus Jurnal</button></td></tr>
                         </table>
                       </td>
                     </tr>
