@@ -1890,31 +1890,31 @@
                     const d2Hp = log.driver2Hp || '';
                     return `
                       <tr class="hover:bg-ivory-50 transition">
-                        <td class="py-2 px-3 text-stone-500 font-mono">${pg.startNum + idx}</td>
+                        <td class="py-2 px-3 text-stone-500 font-mono whitespace-nowrap">${pg.startNum + idx}</td>
                         <td class="py-2 px-3 whitespace-nowrap text-stone-700 font-mono text-[11px]">${formatDateDisplay(log.inputDate)} &bull; ${escapeHtml(log.inputTime)}</td>
                         <td class="py-2 px-3 whitespace-nowrap text-terracotta-700 font-bold font-mono text-[11px]">${formatDateDisplay(log.captureDate)} &bull; ${escapeHtml(log.captureTime)}</td>
                         <td class="py-2 px-3 whitespace-nowrap font-extrabold text-espresso-900 tracking-wide">${escapeHtml(log.nopol)}</td>
                         <td class="py-2 px-3 whitespace-nowrap">
-                          <span class="px-2 py-0.5 rounded-md bg-terracotta-50 border border-terracotta-200 text-terracotta-800 font-mono font-semibold text-[10px]">${escapeHtml(log.nomorSuratJalan || '-')}</span>
+                          <span class="px-1.5 py-0.5 rounded bg-terracotta-50 border border-terracotta-200 text-terracotta-800 font-mono font-semibold text-[10px]">${escapeHtml(log.nomorSuratJalan || '-')}</span>
                         </td>
                         <td class="py-2 px-3 whitespace-nowrap">
                           <span class="font-bold text-espresso-900">${escapeHtml(log.driverName)}</span>
-                          <span class="text-[10px] text-stone-500 font-mono block leading-tight">${escapeHtml(log.driverHp)}</span>
+                          <span class="text-[10px] text-stone-500 font-mono ml-1">(${escapeHtml(log.driverHp)})</span>
                         </td>
                         <td class="py-2 px-3 whitespace-nowrap">
                           <span class="font-semibold text-espresso-900">${escapeHtml(d2Name)}</span>
-                          ${d2Hp ? `<span class="text-[10px] text-stone-500 font-mono block leading-tight">${escapeHtml(d2Hp)}</span>` : ''}
+                          ${d2Hp ? `<span class="text-[10px] text-stone-500 font-mono ml-1">(${escapeHtml(d2Hp)})</span>` : ''}
                         </td>
                         <td class="py-2 px-3 whitespace-nowrap font-semibold text-espresso-900">${escapeHtml(log.origin)} <span class="text-terracotta-600">&rarr;</span> ${escapeHtml(log.destinasi)}</td>
-                        <td class="py-2 px-3">
-                          <div class="font-semibold text-espresso-900 leading-tight">${escapeHtml(log.lokasi)}</div>
-                          <span class="inline-block mt-0.5 px-2 py-0.5 rounded-full border text-[10px] font-bold leading-none ${getTripStatusBadgeClass(log.statusTrip)}">${escapeHtml(log.statusTrip || 'Dalam Perjalanan')}</span>
+                        <td class="py-2 px-3 whitespace-nowrap">
+                          <span class="font-semibold text-espresso-900">${escapeHtml(log.lokasi)}</span>
+                          <span class="ml-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold ${getTripStatusBadgeClass(log.statusTrip)}">${escapeHtml(log.statusTrip || 'Dalam Perjalanan')}</span>
                         </td>
                         <td class="py-2 px-3 text-right whitespace-nowrap">
                           <div class="inline-flex items-center justify-end gap-1">
                             ${log.photoDataUrl ? `
-                              <button type="button" onclick="openPhotoLightbox('${log.id}')" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-ivory-100 hover:bg-terracotta-50 border border-stone-300 hover:border-terracotta-300 text-espresso-900 font-semibold text-[10px] cursor-pointer transition">
-                                <img src="${log.photoDataUrl}" alt="Thumb" class="w-5 h-4 object-cover rounded" />
+                              <button type="button" onclick="openPhotoLightbox('${log.id}')" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-ivory-100 hover:bg-terracotta-50 border border-stone-300 hover:border-terracotta-300 text-espresso-900 font-semibold text-[10px] cursor-pointer transition">
+                                <img src="${log.photoDataUrl}" alt="Thumb" class="w-4 h-3.5 object-cover rounded" />
                                 <span>Foto</span>
                               </button>
                             ` : '<span class="text-stone-400 text-[11px] mr-1">-</span>'}
